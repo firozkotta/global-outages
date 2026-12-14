@@ -23,7 +23,9 @@ package installation or provider credentials required.
 
 ### Investigation tools
 
-- Select a summary card to inspect its severity or provider health group.
+- Select a summary card to inspect its severity or provider health group. The card
+  stays highlighted and moves focus to the matching section; updates preserve
+  the buttons so a refresh cannot discard an in-progress click.
 - Star providers in the health matrix and switch to **My watchlist** to focus the
   timeline, chart and matrix. The watchlist stays in your browser's local storage.
   Global summary cards always describe all providers.
@@ -112,6 +114,9 @@ python3 -m http.server 8765 --bind 127.0.0.1
 Open `http://127.0.0.1:8765/`. A `file://` page cannot fetch JSON in most browsers.
 The `dist/` Pages artifact contains only `index.html`, `assets/`, `data/status.json`
 and `.nojekyll`; it excludes configuration, history storage, tests and source code.
+Deployed script and stylesheet URLs include content versions to avoid reusing old
+assets after an update. Reload an already-open tab to load a new interface release;
+**Refresh data** updates the snapshot only.
 
 Optional browser checks (Node.js 22+; dependencies are repository-local):
 

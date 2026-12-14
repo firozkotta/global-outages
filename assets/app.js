@@ -91,7 +91,14 @@
     return url;
   }
   function syncURL() { if(state.restored)history.replaceState(null,'',viewURL()); }
-  function jump(id) { $(id).scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'}); }
+  function jump(id) {
+    const url=viewURL();url.hash=id;history.replaceState(null,'',url);
+    document.querySelectorAll('.nav-link').forEach(link=>link.classList.toggle('selected',link.getAttribute('href')===`#${id}`));
+    const heading=$(`${id}-title`);
+    if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}
+    // Filtering changes page height; an immediate jump avoids interrupted scroll animations.
+    $(id).scrollIntoView({behavior:'instant',block:'start'});
+  }
   function updateControls() {
     for(const [id,key,value] of [['timeline-tabs','tab',state.tab],['trend-ranges','period',String(state.hours)],['provider-scope','scope',state.scope]])for(const b of $(id).querySelectorAll('button')) {
       const selected=b.dataset[key]===value;b.classList.toggle('active',selected);b.setAttribute('aria-pressed',String(selected));
@@ -141,12 +148,23 @@
     const operational=state.data.providers.filter(p=>providerState(p)==='operational').length;
     const unavailable=state.data.providers.length-available;
     const cards=[['critical','Critical incidents',counts.critical,'Confirmed · active','!'],['major','Major incidents',counts.major,'Confirmed · active','!'],['minor','Minor incidents',counts.minor,'Confirmed · active','~'],['operational','Operational',operational,'Explicit healthy status','✓'],['unavailable','Unavailable sources',unavailable,'Includes stale sources','?']];
-    const focused=$('summary').contains(document.activeElement)?document.activeElement.id:null;
-    $('summary').replaceChildren(...cards.map(([cls,label,count,description,symbol])=>{
-      const button=append(node('button',null,`metric ${cls}`),append(node('div',null,'metric-top'),node('span',label),node('span',symbol,`metric-symbol ${cls}`)),node('div',String(count).padStart(2,'0'),'metric-value'),node('div',description,'metric-description'));
-      button.type='button';button.id=`metric-${cls}`;button.dataset.metric=cls;button.setAttribute('aria-label',`${label}: ${count}. Show matching ${cls==='operational'||cls==='unavailable'?'providers':'incidents'}.`);return button;
-    }));
-    if(focused)$(focused)?.focus({preventScroll:true});
+    // Keep controls mounted: replacing a pressed button discards its pending click.
+    if(!$('metric-critical')){
+      $('summary').replaceChildren(...cards.map(([cls,label,,description,symbol])=>{
+        const target=cls==='operational'||cls==='unavailable'?'providers':'incidents';
+        const button=append(node('button',null,`metric ${cls}`),append(node('div',null,'metric-top'),node('span',label),node('span',symbol,`metric-symbol ${cls}`)),node('div','','metric-value'),node('div',description,'metric-description'),node('span',`View ${target} →`,'metric-action'));
+        button.type='button';button.id=`metric-${cls}`;button.dataset.metric=cls;button.setAttribute('aria-controls',target);return button;
+      }));
+    }
+    const f=values(),globalScope=state.scope==='all'&&!state.timeWindow&&!f.provider&&!f.category&&!f.region&&!f.search;
+    cards.forEach(([cls,label,count])=>{
+      const button=$(`metric-${cls}`),providers=cls==='operational'||cls==='unavailable';
+      const selected=globalScope&&(providers?$('provider-health').value===cls:state.tab==='active'&&f.severity===cls);
+      button.querySelector('.metric-value').textContent=String(count).padStart(2,'0');
+      button.setAttribute('aria-label',`${label}: ${count}. Show matching ${providers?'providers':'incidents'}.`);
+      button.setAttribute('aria-pressed',String(selected));
+      button.classList.toggle('selected',selected);
+    });
     const unrated=incidents.filter(i=>i.severity==='unknown').length;
     $('summary-caption').textContent=`Global summary · ${unrated} additional active incident${unrated===1?'':'s'} without a published severity. Stale records excluded.`;
     $('scan-time').replaceChildren(node('span','Last successful scan: '),timestamp(state.data.last_successful_scan));

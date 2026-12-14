@@ -2,6 +2,10 @@
 button.metric{width:100%;text-align:left;cursor:pointer;transition:border-color .15s,background .15s}
 button.metric:hover{background:#1a2531;border-color:currentColor}
 button.metric:focus-visible{outline-offset:3px}
+button.metric.selected{border-color:currentColor;background:#1a2531}
+.metric-action{display:block;margin-top:10px;color:var(--muted);font-size:.75rem}
+button.metric:hover .metric-action,button.metric.selected .metric-action{color:inherit}
+#incidents-title:focus,#providers-title:focus{outline:2px solid var(--mint);outline-offset:6px;border-radius:2px}
 .operations-toolbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px}
 .operations-toolbar .segmented button{font-size:.875rem;min-height:36px}
 #watchlist-count{display:inline-block;margin-left:5px;color:var(--mint)}
@@ -40,3 +44,4 @@ button.metric:focus-visible{outline-offset:3px}
 .panel-note .text-button{padding:0;font-size:inherit}
 @media(max-width:1240px){#scope-note{order:3;flex-basis:100%}.view-actions{margin-left:auto}.provider-tile .provider-card>summary{flex-wrap:wrap}.provider-card .provider-status{max-width:100%;margin-left:42px}.provider-title h3{overflow-wrap:anywhere}}
 @media(max-width:680px){.operations-toolbar{gap:10px}.view-actions{margin-left:0;width:100%}.view-actions .button{flex:1}.timeline-controls{align-items:start;flex-direction:column;gap:9px}.timeline-controls label{width:100%;justify-content:space-between}.timeline-controls select{flex:1;max-width:240px}.time-selection{align-items:start;flex-direction:column}.time-selection .text-button{padding:2px 0}.matrix-toolbar{align-items:start}.matrix-toolbar label{width:100%;justify-content:space-between}.provider-tile .provider-card>summary{padding-right:50px!important}.provider-card .provider-status{margin-left:0;max-width:45%}.provider-tile .provider-card>summary{flex-wrap:nowrap}.update-preview{font-size:.875rem}.scope-note{font-size:.75rem}.chart-table-details{overflow-x:auto}.scan-continuity{margin-top:20px}}
+@media(max-width:680px){.metric:last-child .metric-action{grid-column:1;grid-row:3;margin-top:4px}}

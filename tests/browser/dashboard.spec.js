@@ -225,3 +225,41 @@ test('freshness expires across the matrix without waiting for another scan',asyn
   await expect(page.locator('#provider-matrix .provider-status.operational')).toHaveCount(0);
   await expect(page.locator('#scan-state')).toHaveText('Snapshot is stale');
 });
+
+for(const interval of [15000,60000])test(`summary tile clicks survive an update after ${interval}ms between press and release`,async({page})=>{
+  await page.clock.install();
+  const snapshot=freshSnapshot();
+  await page.route('**/data/status.json*',route=>route.fulfill({json:snapshot}));
+  await page.goto('./');
+  await page.locator('#metric-critical').hover();
+  await page.mouse.down();
+  await page.clock.fastForward(interval);
+  await page.mouse.up();
+  await expect(page.locator('#filter-severity')).toHaveValue('critical');
+});
+
+test('every summary tile opens its matching section with clear selection and keyboard focus',async({page})=>{
+  const snapshot=freshSnapshot();
+  await page.route('**/data/status.json*',route=>route.fulfill({json:snapshot}));
+  await page.goto('./');
+  for(const key of ['critical','major','minor','operational','unavailable']) {
+    const providers=['operational','unavailable'].includes(key),target=providers?'providers':'incidents';
+    const tile=page.locator(`#metric-${key}`);
+    const expected=Number(await tile.locator('.metric-value').innerText());
+    await page.selectOption('#filter-provider','terraform');
+    await tile.click();
+    await expect(page.locator(providers?'#provider-health':'#filter-severity')).toHaveValue(key);
+    await expect(page.locator('#filter-provider')).toHaveValue('');
+    await expect(tile).toHaveAttribute('aria-pressed','true');
+    await expect(page.locator(`#${target}-title`)).toBeFocused();
+    expect(new URL(page.url()).hash).toBe(`#${target}`);
+    await expect(page.locator(providers?'#provider-matrix .provider-card':'#timeline .incident-card')).toHaveCount(expected);
+    await expect(page.locator(`#${target}-title`)).toBeInViewport();
+  }
+  await page.locator('#provider-health').focus();
+  await page.selectOption('#provider-health','');
+  await page.locator('#metric-major').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#filter-severity')).toHaveValue('major');
+  await expect(page.locator('#incidents-title')).toBeFocused();
+});
