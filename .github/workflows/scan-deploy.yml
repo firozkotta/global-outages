@@ -1,0 +1,71 @@
+name: Scan and deploy
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ['README.md', 'docs/**']
+
+permissions: {}
+
+# A scan must persist its state and deploy before another writer starts.
+concurrency:
+  group: global-outages-pages
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: Collect and package
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write # Only this job can persist the outage-data branch.
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Test scanner
+        run: python3 -m unittest discover -s tests -v
+      - name: Restore durable 30-day state
+        run: python3 scripts/history_store.py restore
+      - name: Collect official public feeds
+        run: python3 scripts/scan.py
+      - name: Validate and stage static website
+        run: python3 scripts/build.py
+      - name: Persist state without modifying main
+        run: python3 scripts/history_store.py save
+      - name: Scan summary
+        run: |
+          python3 - <<'PY'
+          import json, os
+          s = json.load(open('data/status.json'))
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              out.write(f"## Public feed scan: {s['scan_status']}\n\n")
+              out.write(f"Collected {s['generated_at']}; {len(s['incidents'])} retained incident records.\n\n")
+              out.write('| Provider | Source | Service |\n|---|---|---|\n')
+              for p in s['providers']:
+                  out.write(f"| {p['name']} | {p['availability']} | {p['health']} |\n")
+          PY
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: dist
+          retention-days: 1
+
+  deploy:
+    name: Deploy GitHub Pages
+    needs: scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

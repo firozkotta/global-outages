@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0b1018">
+  <meta name="description" content="A global command center for official cloud, network and SaaS service incidents. Transparent source coverage, incident timelines and historical trends.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <title>Global Outages · Command Center</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+  <script src="assets/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to dashboard</a>
+  <aside class="sidebar">
+    <a class="brand" href="#overview" aria-label="Global Outages home"><span class="brand-icon" aria-hidden="true">◎</span><span>GLOBAL<span class="brand-sub">OUTAGES</span></span></a>
+    <span class="nav-label">WORKSPACE</span>
+    <nav aria-label="Main navigation">
+      <a class="nav-link selected" href="#overview"><span aria-hidden="true">▦</span> Overview</a>
+      <a class="nav-link" href="#incidents"><span aria-hidden="true">≋</span> Incidents <span id="nav-count" class="count">—</span></a>
+      <a class="nav-link" href="#providers"><span aria-hidden="true">▤</span> Providers</a>
+      <a class="nav-link" href="#sources"><span aria-hidden="true">⌁</span> Data sources</a>
+    </nav>
+    <div class="sidebar-bottom"><span class="eyebrow">PUBLIC INTELLIGENCE</span><p>Official signals.<br>One shared view.</p><a href="https://github.com/firozkotta/global-outages" target="_blank" rel="noopener noreferrer">View repository</a><span class="version">COMMAND CENTER / V1.0</span></div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar"><div class="breadcrumb">Workspace <span>/</span> <strong>Global overview</strong></div><div class="topbar-right"><span id="utc-clock" class="mono"></span><span class="topbar-divider"></span><span class="public-label">PUBLIC MONITOR</span></div></header>
+    <main id="main">
+      <section id="overview" aria-labelledby="page-title">
+        <div class="page-heading"><div><p class="eyebrow">GLOBAL SERVICE INTELLIGENCE</p><h1 id="page-title">Outage command center<span class="title-dot">.</span></h1><p class="subtitle">A clear view of the services the world runs on.</p></div><div class="heading-actions"><label class="sr-only" for="timezone">Display timezone</label><select id="timezone"><option value="local">Local time</option><option value="utc">UTC</option></select><button id="refresh" class="button"><span aria-hidden="true">↻</span> Refresh data</button></div></div>
+        <div id="scan-banner" class="scan-banner" role="status"><span class="pulse" aria-hidden="true"></span><strong id="scan-state">Connecting to public feed data</strong><span id="scan-detail">Loading the latest collected snapshot…</span><span class="scan-cadence">SCAN / 15 MIN <span>·</span> VIEW / 60 SEC</span></div>
+        <div id="load-error" class="error-banner" role="alert" hidden></div>
+        <div id="summary" class="summary-grid" aria-label="Global summary"><div class="metric skeleton">Loading current status…</div></div>
+        <div class="section-caption"><span id="summary-caption">Summary covers all monitored providers.</span><span id="scan-time">Last successful scan: —</span></div>
+        <div class="overview-grid">
+          <section class="panel trend-panel" aria-labelledby="trend-title"><div class="panel-heading"><div><p class="eyebrow">HISTORICAL SIGNAL</p><h2 id="trend-title">Incident activity</h2></div><div class="segmented" id="trend-ranges" role="group" aria-label="Historical period"><button data-period="24" aria-pressed="true" class="active">24 hours</button><button data-period="168" aria-pressed="false">7 days</button><button data-period="720" aria-pressed="false">30 days</button></div></div><div class="trend-stat"><strong id="trend-total">—</strong><span>incident records started / reported in this window</span></div><div id="trend-chart" class="trend-chart" aria-live="polite"></div><div class="chart-legend"><span><i class="critical"></i>Critical</span><span><i class="major"></i>Major</span><span><i class="minor"></i>Minor</span><span><i class="unknown"></i>Unrated</span></div><p class="panel-note" id="history-note">History comes from provider feeds and collected observations. Missing records do not imply uptime.</p><details class="chart-table-details"><summary>View chart data</summary><div id="chart-table"></div></details></section>
+          <section class="panel coverage-panel" aria-labelledby="coverage-title"><div class="panel-heading"><div><p class="eyebrow">COLLECTION HEALTH</p><h2 id="coverage-title">Signal coverage</h2></div><span class="small-icon" aria-hidden="true">◉</span></div><div class="coverage-visual"><svg class="coverage-ring" viewBox="0 0 120 120" role="img" aria-label="Available data sources"><circle class="ring-track" cx="60" cy="60" r="49"/><circle id="ring-value" class="ring-value" cx="60" cy="60" r="49"/><text id="coverage-percent" x="60" y="58" text-anchor="middle">—</text><text x="60" y="77" text-anchor="middle" class="ring-label">FEEDS FRESH</text></svg><div><strong id="coverage-count" class="coverage-count">— / —</strong><p>public sources responding</p><span id="coverage-label" class="badge unknown">Checking</span></div></div><dl class="scan-metadata"><div><dt>Latest attempt</dt><dd id="last-attempt">—</dd></div><div><dt>Next expected scan</dt><dd id="next-scan">—</dd></div><div><dt>History retention</dt><dd>30 days</dd></div></dl><p class="panel-note">Source health is separate from service health. A failed request never means operational.</p></section>
+        </div>
+      </section>
+      <section id="incidents" aria-labelledby="incidents-title">
+        <div class="section-heading"><div><p class="eyebrow">INCIDENT INTELLIGENCE</p><h2 id="incidents-title">Activity timeline</h2></div><span id="result-count" class="muted">Loading…</span></div>
+        <div class="filter-bar"><label class="search-field"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search incidents, services, providers…" aria-label="Search incidents and providers"></label><label><span class="sr-only">Provider</span><select id="filter-provider"><option value="">All providers</option></select></label><label><span class="sr-only">Category</span><select id="filter-category"><option value="">All categories</option></select></label><label><span class="sr-only">Severity</span><select id="filter-severity"><option value="">All severities</option><option value="critical">Critical</option><option value="major">Major</option><option value="minor">Minor</option><option value="unknown">Unrated</option><option value="info">Informational</option></select></label><label><span class="sr-only">Geography</span><select id="filter-region"><option value="">All geographies</option><option value="unspecified">Not specified</option></select></label><button id="clear-filters" class="text-button">Reset</button></div>
+        <div class="timeline-tabs" id="timeline-tabs" role="group" aria-label="Incident view"><button data-tab="active" class="active" aria-pressed="true">Active incidents <span id="active-count">0</span></button><button data-tab="maintenance" aria-pressed="false">Maintenance</button><button data-tab="advisory" aria-pressed="false">Advisories</button><button data-tab="unverified" aria-pressed="false">Unverified</button><button data-tab="history" aria-pressed="false">History</button></div>
+        <div id="timeline" class="timeline" aria-live="polite"><div class="empty-state">Waiting for the first snapshot…</div></div>
+        <button id="show-more" class="button show-more" hidden>Show more records</button>
+        <p class="section-caption">Geography is shown only when explicitly supplied in structured source data. Unspecified does not mean worldwide.</p>
+      </section>
+      <section id="providers" aria-labelledby="providers-title"><div class="section-heading"><div><p class="eyebrow">SERVICE LANDSCAPE</p><h2 id="providers-title">Provider health matrix</h2></div><span id="provider-count" class="muted"></span></div><div class="matrix-legend"><span><i class="operational"></i>Operational</span><span><i class="major"></i>Incident</span><span><i class="maintenance"></i>Maintenance</span><span><i class="stale"></i>Stale</span><span><i class="unavailable"></i>Unavailable</span></div><div id="provider-matrix" class="provider-matrix"></div></section>
+      <section id="sources" aria-labelledby="sources-title"><div class="section-heading"><div><p class="eyebrow">TRANSPARENT BY DESIGN</p><h2 id="sources-title">Extended intelligence sources</h2></div><span class="badge unknown">Not integrated</span></div><p class="subtitle">These services offer additional outage intelligence. Access requirements prevent automatic collection in this credential-free deployment.</p><div id="external-sources" class="external-grid"></div><details class="methodology"><summary>How to interpret this dashboard</summary><div><p><strong>Confirmed</strong> means an incident published by the provider, not independently measured downtime. <strong>Suspected</strong> is reserved for independently reported but unconfirmed outages; no crowdsourced feed is currently connected.</p><p><strong>Unverified</strong> means the feed does not provide a reliable current lifecycle. <strong>Unrated</strong> means no supported severity was published. Maintenance and advisories are separate from outage counts.</p><p><strong>Stale</strong> means collection failed after an earlier success, or the last success is more than 45 minutes old. <strong>Unavailable</strong> means no successful payload exists. Retained incident details may no longer reflect current conditions.</p><p><strong>No incidents reported</strong> applies to limited incident feeds without an explicit operational signal. It is not equivalent to all services working. Histories are bounded by each provider's public feed and our 30-day retention window; ongoing incidents are retained until closed or withdrawn.</p><p>GitHub's scheduler is best effort and may delay or skip runs. The browser checks for a published snapshot every 60 seconds; refreshing the page does not trigger a provider scan.</p></div></details></section>
+      <footer><span class="footer-brand">◎ GLOBAL OUTAGES</span><span>Official sources. Transparent coverage. No synthetic outage data.</span><a href="https://github.com/firozkotta/global-outages#readme" target="_blank" rel="noopener noreferrer">Documentation</a></footer>
+    </main>
+  </div>
+  <noscript><div class="noscript">Enable JavaScript to load the dashboard, or <a href="data/status.json">download the latest JSON snapshot</a>.</div></noscript>
+</body>
+</html>

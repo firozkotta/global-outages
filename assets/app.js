@@ -1,0 +1,245 @@
+/* No external runtime dependencies. External text is always inserted as text. */
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const labels = {operational:'Operational', incident:'Incident reported', maintenance:'Maintenance', advisory:'Advisory', no_reported_incidents:'No incidents reported', unknown:'Unverified', stale:'Stale data', unavailable:'Unavailable', investigating:'Investigating', identified:'Identified', monitoring:'Monitoring', active:'Active', scheduled:'Scheduled', in_progress:'In progress', verifying:'Verifying', resolved:'Resolved', completed:'Completed', postmortem:'Postmortem', no_longer_reported:'No longer reported', critical:'Critical', major:'Major', minor:'Minor', info:'Informational', confirmed:'Confirmed', suspected:'Suspected'};
+  const colors = {critical:'#ff677d', major:'#f5ac64', minor:'#e8d376', unknown:'#91a1b7'};
+  const rank = {critical:0, major:1, minor:2, unknown:3, info:4};
+  const state = {data:null, tab:'active', hours:24, limit:20, timezone:'local', transportFailed:false, loading:false};
+  try { state.timezone = localStorage.getItem('outage-timezone') === 'utc' ? 'utc' : 'local'; } catch { /* Storage may be disabled. */ }
+  $('timezone').value = state.timezone;
+  function node(tag, text, cls) { const n=document.createElement(tag); if(text!==undefined && text!==null)n.textContent=String(text); if(cls)n.className=cls; return n; }
+  function append(parent, ...children) { children.forEach(c => c && parent.append(c)); return parent; }
+  function badge(text, cls='unknown') { return node('span',text,`badge ${cls}`); }
+  function safeLink(label, value, cls='source-link') {
+    const n=node('a',label,cls);
+    try { const u=new URL(value); if(u.protocol!=='https:' || u.username || u.password)throw Error(); n.href=u.href; n.target='_blank'; n.rel='noopener noreferrer'; }
+    catch { return node('span',label,'muted'); }
+    return n;
+  }
+  function fmt(value, compact=false) {
+    if(!value || !Number.isFinite(Date.parse(value)))return 'Not provided';
+    const options={month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false};
+    if(compact) { delete options.month; delete options.day; }
+    if(state.timezone==='utc')options.timeZone='UTC';
+    return new Intl.DateTimeFormat(undefined,options).format(new Date(value))+(state.timezone==='utc'?' UTC':'');
+  }
+  function timestamp(value, compact=false) {
+    const n=node('time',fmt(value,compact));
+    if(value && Number.isFinite(Date.parse(value))) {n.dateTime=value;n.title=new Date(value).toISOString().replace('T',' ').replace('.000Z',' UTC');}
+    return n;
+  }
+  function duration(start, end) {
+    if(!start || !Number.isFinite(Date.parse(start)))return 'Not provided';
+    let minutes=Math.max(0,Math.floor(((end?Date.parse(end):Date.now())-Date.parse(start))/60000));
+    if(!Number.isFinite(minutes))return 'Not provided';
+    if(minutes<1)return '<1 min';
+    const days=Math.floor(minutes/1440);minutes%=1440;
+    const hours=Math.floor(minutes/60);minutes%=60;
+    return `${days?days+'d ':''}${hours?hours+'h ':''}${minutes}m`;
+  }
+  function stale(p) {
+    return state.transportFailed || !p.last_success_at || p.availability!=='available' || Date.now()-Date.parse(p.last_success_at)>state.data.stale_after_minutes*60000;
+  }
+  function providerState(p) { return p.availability==='unavailable'?'unavailable':stale(p)?'stale':p.health; }
+  function isIncident(i) { return i.kind==='incident' && i.status!=='unknown'; }
+  function values() { return Object.fromEntries(['provider','category','severity','region'].map(k=>[k,$(`filter-${k}`).value]).concat([['search',$('search').value.trim().toLowerCase()]])); }
+  function matches(i, f=values()) {
+    return (!f.provider || i.provider_id===f.provider) && (!f.category || i.category===f.category) && (!f.severity || i.severity===f.severity) && (!f.region || (f.region==='unspecified' ? !i.regions.length : i.regions.includes(f.region))) && (!f.search || [i.title,i.provider,i.category,i.latest_update,...i.services,...i.regions].join(' ').toLowerCase().includes(f.search));
+  }
+  function filteredIncidents() { return state.data.incidents.filter(i=>matches(i)); }
+  function providerMap() { return new Map(state.data.providers.map(p=>[p.id,p])); }
+  function populateFilters() {
+    function options(id, pairs, first) {
+      const select=$(id), current=select.value;
+      select.replaceChildren(new Option(first,''));
+      pairs.forEach(([value,label])=>select.add(new Option(label,value)));
+      if([...select.options].some(o=>o.value===current))select.value=current;
+    }
+    options('filter-provider',state.data.providers.map(p=>[p.id,p.name]).sort((a,b)=>a[1].localeCompare(b[1])),'All providers');
+    options('filter-category',[...new Set(state.data.providers.map(p=>p.category))].sort().map(x=>[x,x]),'All categories');
+    options('filter-region',[['unspecified','Not specified'],...[...new Set(state.data.incidents.flatMap(i=>i.regions))].sort().map(x=>[x,x])],'All geographies');
+  }
+  function renderSummary() {
+    const map=providerMap(), incidents=state.data.incidents.filter(i=>i.active && isIncident(i) && !stale(map.get(i.provider_id)));
+    const available=state.data.providers.filter(p=>!stale(p)).length;
+    const counts={critical:0,major:0,minor:0};
+    incidents.forEach(i=>{if(i.severity in counts)counts[i.severity]++;});
+    const operational=state.data.providers.filter(p=>providerState(p)==='operational').length;
+    const unavailable=state.data.providers.length-available;
+    const cards=[['critical','Critical incidents',counts.critical,'Confirmed · active','!'],['major','Major incidents',counts.major,'Confirmed · active','!'],['minor','Minor incidents',counts.minor,'Confirmed · active','~'],['operational','Operational',operational,'Explicit healthy status','✓'],['unavailable','Unavailable sources',unavailable,'Includes stale sources','?']];
+    $('summary').replaceChildren(...cards.map(([cls,label,count,description,symbol])=>append(node('div',null,`metric ${cls}`),append(node('div',null,'metric-top'),node('span',label),node('span',symbol,`metric-symbol ${cls}`)),node('div',String(count).padStart(2,'0'),'metric-value'),node('div',description,'metric-description'))));
+    const unrated=incidents.filter(i=>i.severity==='unknown').length;
+    $('summary-caption').textContent=`Global summary · ${unrated} additional active incident${unrated===1?'':'s'} without a published severity. Stale records excluded.`;
+    $('scan-time').replaceChildren(node('span','Last successful scan: '),timestamp(state.data.last_successful_scan));
+    $('last-attempt').replaceChildren(timestamp(state.data.generated_at));
+    const pct=Math.round(available/state.data.providers.length*100);
+    $('coverage-percent').textContent=pct+'%';
+    $('ring-value').setAttribute('stroke-dashoffset',String(308*(1-available/state.data.providers.length)));
+    $('coverage-count').textContent=`${available} / ${state.data.providers.length}`;
+    $('coverage-label').textContent=unavailable?`${unavailable} need attention`:'All feeds responding';
+    $('coverage-label').className=`badge ${unavailable?'major':'operational'}`;
+    const age=Date.now()-Date.parse(state.data.generated_at);
+    const overdue=Date.now()>Date.parse(state.data.next_expected_scan);
+    $('scan-banner').classList.toggle('warning',Boolean(unavailable || age>state.data.stale_after_minutes*60000));
+    $('scan-state').textContent=state.transportFailed?'Snapshot refresh failed':age>state.data.stale_after_minutes*60000?'Snapshot is stale':unavailable?'Monitoring with coverage gaps':'Monitoring public service feeds';
+    $('scan-detail').textContent=`${available} of ${state.data.providers.length} sources fresh · ${incidents.length} active confirmed incident${incidents.length===1?'':'s'}`;
+    $('next-scan').textContent=overdue?`Overdue by ${duration(state.data.next_expected_scan)}`:fmt(state.data.next_expected_scan,true);
+    $('next-scan').title='Expected cadence, not a guaranteed execution time. GitHub Actions can delay scheduled runs.';
+    const activeCount=state.data.incidents.filter(i=>i.active && isIncident(i)).length;
+    $('nav-count').textContent=activeCount;
+    $('active-count').textContent=activeCount;
+  }
+  function svgNode(tag, attrs, text) {
+    const n=document.createElementNS('http://www.w3.org/2000/svg',tag);
+    Object.entries(attrs||{}).forEach(([k,v])=>n.setAttribute(k,String(v)));
+    if(text!==undefined)n.textContent=text;
+    return n;
+  }
+  function renderTrends() {
+    const now=Date.now(), windowMs=state.hours*3600000, start=now-windowMs, count=state.hours===24?24:state.hours===168?7:30, step=windowMs/count;
+    const bins=Array.from({length:count},(_,index)=>({start:start+index*step,critical:0,major:0,minor:0,unknown:0}));
+    const records=filteredIncidents().filter(i=>i.kind==='incident' && Date.parse(i.started_at)>=start && Date.parse(i.started_at)<=now);
+    records.forEach(i=>{const bin=bins[Math.min(count-1,Math.floor((Date.parse(i.started_at)-start)/step))];bin[i.severity in colors?i.severity:'unknown']++;});
+    const max=Math.max(1,...bins.map(b=>b.critical+b.major+b.minor+b.unknown));
+    const width=680,height=155,left=28,right=8,top=8,bottom=26,plotH=height-top-bottom,plotW=width-left-right;
+    const svg=svgNode('svg',{viewBox:`0 0 ${width} ${height}`,role:'img','aria-label':`${records.length} recorded incidents in the last ${state.hours===24?'24 hours':state.hours/24+' days'}. Missing records are not proof of uptime.`});
+    [0,.5,1].forEach(f=>{
+      const y=top+plotH*(1-f);
+      svg.append(svgNode('line',{x1:left,x2:width-right,y1:y,y2:y,class:'chart-grid'}));
+      svg.append(svgNode('text',{x:left-8,y:y+4,'text-anchor':'end',class:'chart-label'},String(Math.round(max*f))));
+    });
+    bins.forEach((bin,index)=>{
+      let bottomY=top+plotH;
+      const x=left+index*plotW/count+3,barW=Math.max(3,plotW/count-7);
+      ['unknown','minor','major','critical'].forEach(severity=>{
+        const h=bin[severity]/max*plotH;
+        if(h){const bar=svgNode('rect',{x,y:bottomY-h,width:barW,height:h,rx:2,fill:colors[severity]});bar.append(svgNode('title',{},`${fmt(new Date(bin.start).toISOString())} · ${bin[severity]} ${severity==='unknown'?'unrated':severity}`));svg.append(bar);bottomY-=h;}
+      });
+      if([0,Math.floor((count-1)/2),count-1].includes(index)) {
+        const dateOptions=state.hours===24?{hour:'2-digit',minute:'2-digit',hour12:false}:{month:'short',day:'numeric'};
+        if(state.timezone==='utc')dateOptions.timeZone='UTC';
+        const text=new Intl.DateTimeFormat(undefined,dateOptions).format(new Date(bin.start));
+        svg.append(svgNode('text',{x:index===count-1?width-right:x,y:height-3,'text-anchor':index===count-1?'end':'start',class:'chart-label'},text));
+      }
+    });
+    $('trend-chart').replaceChildren(svg);
+    $('trend-total').textContent=records.length;
+    $('history-note').textContent=`Source history plus observations since ${fmt(state.data.collection_started_at)}. Feed windows vary; missing records do not imply uptime. Filters apply to this chart.`;
+    const table=node('table'),thead=node('thead'),tbody=node('tbody');
+    const head=node('tr');['Bucket start','Critical','Major','Minor','Unrated'].forEach(t=>{const th=node('th',t);th.scope='col';head.append(th);});thead.append(head);
+    bins.forEach(bin=>{const row=node('tr');[fmt(new Date(bin.start).toISOString()),bin.critical,bin.major,bin.minor,bin.unknown].forEach(t=>row.append(node('td',t)));tbody.append(row);});
+    $('chart-table').replaceChildren(append(table,thead,tbody));
+  }
+  function card(i,map) {
+    const p=map.get(i.provider_id), isStale=i.stale || stale(p);
+    const cls=isStale?'stale':i.kind==='maintenance'?'maintenance':i.severity;
+    const el=node('article',null,`incident-card ${cls}`);el.dataset.id=i.id;
+    const top=append(node('div',null,'card-top'),node('span',i.provider,'provider-name'),node('span',i.category,'incident-category'));
+    if(i.kind==='incident')top.append(badge(i.severity==='unknown'?'Unrated':labels[i.severity],i.severity));
+    top.append(badge(labels[i.status]||i.status,i.status in labels?i.status:'unknown'));
+    if(i.kind==='incident')top.append(badge(i.status==='unknown'?'Lifecycle unverified':labels[i.confidence]||'Confirmed','unknown'));
+    if(isStale)top.append(badge('Stale · last known','stale'));
+    el.append(top,node('h3',i.title));
+    const metadata=node('div',null,'incident-meta');
+    const startLabel=i.start_basis==='scheduled'?'Scheduled: ':i.start_basis==='reported'?'First report: ':'Started: ';
+    metadata.append(append(node('span',startLabel),timestamp(i.started_at)));
+    const future=Date.parse(i.started_at)>Date.now();
+    let durationText='Duration not provided';
+    if(future)durationText='Upcoming';
+    else if(!i.active && !i.ended_at)durationText='End time not provided';
+    else if(isStale && i.active)durationText='Current duration unverified';
+    else durationText=`${duration(i.started_at,i.ended_at)}${i.start_basis==='reported'?' since first report':''}`;
+    metadata.append(node('span',durationText),append(node('span','Updated: '),timestamp(i.updated_at)));
+    if(i.regions.length)metadata.append(node('span',i.regions.join(' · ')));
+    el.append(metadata);
+    if(i.latest_update) {
+      const details=node('details',null,'update');details.append(node('summary','Latest provider update'),node('p',i.latest_update));
+      el.append(details);
+    }
+    const tags=node('div',null,'service-tags');
+    (i.services.length?i.services.slice(0,5):['Affected services not specified']).forEach(s=>tags.append(node('span',s,'service-tag')));
+    if(i.services.length>5){const more=node('span',`+${i.services.length-5} services`,'service-tag');more.title=i.services.join(', ');tags.append(more);}
+    el.append(append(node('div',null,'card-footer'),tags,safeLink('Original source',i.url)));
+    return el;
+  }
+  function renderTimeline() {
+    const map=providerMap();
+    const openIds=new Set([...$('timeline').querySelectorAll('article:has(details[open])')].map(n=>n.dataset.id));
+    const records=filteredIncidents().filter(i=>{
+      if(state.tab==='history')return !i.active;
+      if(state.tab==='unverified')return i.active && (i.status==='unknown' || i.confidence==='suspected');
+      if(state.tab==='maintenance' || state.tab==='advisory')return i.active && i.kind===state.tab;
+      return i.active && isIncident(i);
+    }).sort((a,b)=>state.tab==='active'?(rank[a.severity]-rank[b.severity] || (b.updated_at||'').localeCompare(a.updated_at||'')):(b.updated_at||'').localeCompare(a.updated_at||''));
+    $('result-count').textContent=`${records.length} matching record${records.length===1?'':'s'}`;
+    if(records.length)$('timeline').replaceChildren(...records.slice(0,state.limit).map(i=>card(i,map)));
+    else $('timeline').replaceChildren(append(node('div',null,'empty-state'),node('strong','No matching records'),node('span','Try another view or reset your filters. Source availability is shown below.')));
+    $('show-more').hidden=records.length<=state.limit;
+    $('timeline').querySelectorAll('article').forEach(n=>{const details=n.querySelector('details');if(details)details.open=openIds.has(n.dataset.id);});
+    $('show-more').textContent=`Show more (${Math.max(0,records.length-state.limit)} remaining)`;
+  }
+  function renderProviders() {
+    const f=values(), matching=filteredIncidents();
+    const openIds=new Set([...$('provider-matrix').querySelectorAll('details[open]')].map(n=>n.dataset.id));
+    const providers=state.data.providers.filter(p=>(!f.provider||f.provider===p.id)&&(!f.category||f.category===p.category)&&(!f.search||[p.name,p.category,...p.components.map(c=>c.name)].join(' ').toLowerCase().includes(f.search)||matching.some(i=>i.provider_id===p.id))&&(!(f.severity||f.region)||matching.some(i=>i.provider_id===p.id)));
+    const cards=providers.map(p=>{
+      const health=providerState(p),details=node('details',null,'provider-card');details.dataset.id=p.id;details.open=openIds.has(p.id);
+      const initials=p.name==='AWS'?'AWS':p.name.replace('Microsoft ','').replace('Atlassian ','').split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
+      details.append(append(node('summary'),append(node('div',null,'provider-title'),node('span',initials,'provider-avatar'),append(node('div'),node('h3',p.name),node('small',p.category))),node('span',labels[health]||health,`provider-status ${health}`)));
+      const content=node('div',null,'provider-detail');
+      content.append(node('p',p.scope),append(node('p','Last successful collection: '),timestamp(p.last_success_at)));
+      if(stale(p) && p.last_success_at)content.append(node('p',`Last known service state: ${labels[p.health]||p.health}. Current state is unknown.`));
+      if(p.error)content.append(node('p',p.error,'error-text'));
+      p.warnings.forEach(w=>content.append(node('p',w,'error-text')));
+      if(p.components.length){const list=node('ul',null,'component-list');p.components.forEach(c=>list.append(append(node('li'),node('span',c.name),node('span',c.status.replaceAll('_',' '),c.status==='operational'?'operational':'major'))));content.append(list);}
+      content.append(safeLink('Official status',p.url),node('span',' · '),safeLink('Public feed',p.endpoint));details.append(content);return details;
+    });
+    $('provider-matrix').replaceChildren(...(cards.length?cards:[node('div','No providers match these filters.','empty-state')]));
+    $('provider-count').textContent=`${providers.length} / ${state.data.providers.length} providers · expand for source details`;
+  }
+  function renderSources() {
+    $('external-sources').replaceChildren(...state.data.external_sources.map(s=>append(node('article',null,'external-card'),node('h3',s.name),node('p',s.reason),safeLink('Visit source',s.url),safeLink('API documentation',s.docs))));
+  }
+  function render() { if(!state.data)return;renderSummary();renderTrends();renderTimeline();renderProviders(); }
+  function validate(data) {
+    if(data.schema_version!==1 || !Number.isFinite(Date.parse(data.generated_at)) || !Array.isArray(data.providers) || !data.providers.length || !Array.isArray(data.incidents) || !Array.isArray(data.external_sources) || !Number.isFinite(data.stale_after_minutes))throw new Error('Snapshot schema is invalid');
+    const ids=new Set(data.providers.map(p=>p.id));
+    if(data.providers.some(p=>!Array.isArray(p.components)||!Array.isArray(p.warnings)))throw new Error('Provider schema is invalid');
+    if(data.incidents.some(i=>!ids.has(i.provider_id)||!Array.isArray(i.services)||!Array.isArray(i.regions)||!(i.severity in rank)))throw new Error('Incident schema is invalid');
+    return data;
+  }
+  async function refresh() {
+    if(state.loading)return;
+    state.loading=true;$('refresh').disabled=true;
+    try {
+      const response=await fetch(`data/status.json?t=${Date.now()}`,{cache:'no-store',signal:AbortSignal.timeout(20000)});
+      if(!response.ok)throw new Error(`HTTP ${response.status}`);
+      const data=validate(await response.json());
+      if(state.data && Date.parse(data.generated_at)<Date.parse(state.data.generated_at))throw new Error('Server returned an older snapshot');
+      state.data=data;state.transportFailed=false;$('load-error').hidden=true;
+      populateFilters();render();renderSources();
+    } catch(error) {
+      state.transportFailed=true;
+      $('load-error').textContent=state.data?'Could not refresh the published snapshot. Showing stale, last-known data. Automatic retry in 60 seconds.':'The collected snapshot could not be loaded. No service health can be confirmed. Use Refresh data to retry.';
+      $('load-error').hidden=false;
+      if(state.data)render();
+      else {$('scan-state').textContent='Data unavailable';$('scan-detail').textContent='No successful snapshot loaded';$('scan-banner').classList.add('warning');$('summary').replaceChildren(node('div','Source data unavailable — service health unknown.','empty-state'));$('timeline').replaceChildren(node('div','No data loaded.','empty-state'));}
+    } finally {state.loading=false;$('refresh').disabled=false;}
+  }
+  $('refresh').addEventListener('click',refresh);
+  $('timezone').addEventListener('change',()=>{state.timezone=$('timezone').value;try{localStorage.setItem('outage-timezone',state.timezone);}catch{}render();});
+  ['search','filter-provider','filter-category','filter-severity','filter-region'].forEach(id=>$(id).addEventListener(id==='search'?'input':'change',()=>{state.limit=20;render();}));
+  $('clear-filters').addEventListener('click',()=>{['search','filter-provider','filter-category','filter-severity','filter-region'].forEach(id=>$(id).value='');state.limit=20;render();});
+  $('show-more').addEventListener('click',()=>{state.limit+=20;renderTimeline();});
+  $('timeline-tabs').addEventListener('click',event=>{const button=event.target.closest('button[data-tab]');if(!button)return;state.tab=button.dataset.tab;state.limit=20;for(const b of $('timeline-tabs').querySelectorAll('button')){b.classList.toggle('active',b===button);b.setAttribute('aria-pressed',String(b===button));}if(state.data)renderTimeline();});
+  $('trend-ranges').addEventListener('click',event=>{const button=event.target.closest('button[data-period]');if(!button)return;state.hours=Number(button.dataset.period);for(const b of $('trend-ranges').querySelectorAll('button')){b.classList.toggle('active',b===button);b.setAttribute('aria-pressed',String(b===button));}if(state.data)renderTrends();});
+  document.querySelectorAll('.nav-link').forEach(link=>link.addEventListener('click',()=>{document.querySelectorAll('.nav-link').forEach(l=>l.classList.toggle('selected',l===link));}));
+  function clock(){ $('utc-clock').textContent=new Date().toLocaleTimeString('en-GB',{timeZone:'UTC',hour12:false})+' UTC'; }
+  clock();setInterval(clock,1000);
+  setInterval(()=>{if(!document.hidden)refresh();},60000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){render();refresh();}});
+  // Age the current snapshot even if a provider scan or browser request stalls.
+  setInterval(()=>{if(state.data)renderSummary();},15000);
+  refresh();
+})();
