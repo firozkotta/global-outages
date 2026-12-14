@@ -232,6 +232,14 @@ class FeedTests(unittest.TestCase):
 
 
 class HistoryTests(unittest.TestCase):
+    def test_suspected_reports_do_not_inflate_confirmed_summary(self):
+        state=scan.collect_provider(PROVIDER,SETTINGS,None,NOW,fetcher(summary([raw_incident(impact="critical")])))
+        state["incidents"][0]["confidence"]="suspected"
+        out,history=scan.assemble(SETTINGS,[state],{},{},NOW)
+        self.assertEqual(out["summary"]["critical"],0)
+        self.assertEqual(history["snapshots"][0]["critical"],0)
+        self.assertEqual(out["incidents"][0]["confidence"],"suspected")
+
     def test_next_scan_matches_offset_cron(self):
         self.assertEqual(scan.iso(scan.next_scan(NOW, SETTINGS)),"2026-12-14T17:07:00Z")
         self.assertEqual(scan.iso(scan.next_scan(NOW.replace(minute=52), SETTINGS)),"2026-12-14T18:07:00Z")

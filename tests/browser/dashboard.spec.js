@@ -82,3 +82,146 @@ test('automatic refresh occurs after 60 seconds',async({page})=>{
   await page.clock.fastForward(61000);
   await expect.poll(()=>requests).toBe(2);
 });
+
+// Synthetic scenarios stay in tests; deployed snapshots always come from feeds.
+function freshSnapshot() {
+  const snapshot=structuredClone(collected), now=Date.now();
+  snapshot.generated_at=new Date(now).toISOString();
+  snapshot.providers.forEach(p=>{
+    if(p.availability==='available')p.last_success_at=snapshot.generated_at;
+  });
+  return snapshot;
+}
+
+test('watchlist persists, scopes providers and supports an empty state',async({page})=>{
+  await page.goto('./');
+  await page.click('#watch-github');
+  await expect(page.locator('#watch-github')).toHaveAttribute('aria-pressed','true');
+  await page.click('[data-scope="watchlist"]');
+  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(1);
+  await expect(page.locator('#provider-matrix')).toContainText('GitHub');
+  await page.reload();
+  await expect(page.locator('#watchlist-count')).toHaveText('1');
+  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(1);
+  await page.click('#watch-github');
+  await expect(page.locator('#timeline')).toContainText('Your watchlist is empty');
+  await expect(page.locator('#export-view')).toBeDisabled();
+  await page.click('[data-scope="all"]');
+  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(17);
+  await page.goto('./');
+  await expect(page.locator('#watch-github')).toHaveAttribute('aria-pressed','false');
+});
+
+test('share fallback restores a filtered view without overwriting saved preferences',async({page})=>{
+  await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>Promise.reject(new Error('Denied'))},configurable:true}));
+  await page.goto('./');
+  await page.click('#watch-github');
+  await page.click('[data-scope="watchlist"]');
+  await page.selectOption('#filter-provider','github');
+  await page.click('[data-tab="all"]');
+  await page.click('[data-period="168"]');
+  await page.selectOption('#sort-order','oldest');
+  await page.selectOption('#timezone','utc');
+  await page.click('#share-view');
+  await expect(page.locator('#share-fallback')).toBeVisible();
+  const shared=await page.inputValue('#share-url');
+  expect(new URL(shared).searchParams.get('watch')).toBe('github');
+  await page.evaluate(()=>localStorage.setItem('outage-watchlist','["aws"]'));
+  await page.goto(shared);
+  await expect(page.locator('#filter-provider')).toHaveValue('github');
+  await expect(page.locator('#sort-order')).toHaveValue('oldest');
+  await expect(page.locator('#timezone')).toHaveValue('utc');
+  await expect(page.locator('[data-period="168"]')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('[data-tab="all"]')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(1);
+  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('outage-watchlist')))).toEqual(['aws']);
+});
+
+test('summary actions separate suspected reports and filter provider health',async({page})=>{
+  const snapshot=freshSnapshot();
+  const base=snapshot.incidents.find(i=>i.kind==='incident'&&snapshot.providers.find(p=>p.id===i.provider_id)?.availability==='available');
+  snapshot.incidents=[{...base,id:'confirmed-test',title:'Confirmed test incident',status:'investigating',confidence:'confirmed',severity:'critical',active:true,stale:false},{...base,id:'suspected-test',title:'Suspected test report',status:'investigating',confidence:'suspected',severity:'critical',active:true,stale:false}];
+  await page.route('**/data/status.json*',route=>route.fulfill({json:snapshot}));
+  await page.goto('./');
+  await expect(page.locator('#metric-critical .metric-value')).toHaveText('01');
+  await page.click('#metric-critical');
+  await expect(page.locator('#filter-severity')).toHaveValue('critical');
+  await expect(page.locator('#timeline .incident-card')).toHaveCount(1);
+  await expect(page.locator('#timeline')).toContainText('Confirmed test incident');
+  await page.click('[data-tab="unverified"]');
+  await expect(page.locator('#timeline .incident-card')).toHaveCount(1);
+  await expect(page.locator('#timeline')).toContainText('Suspected test report');
+  await page.click('#metric-unavailable');
+  await expect(page.locator('#provider-health')).toHaveValue('unavailable');
+  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(snapshot.providers.filter(p=>p.availability!=='available').length);
+  await expect(page.locator('#provider-matrix .provider-status.operational')).toHaveCount(0);
+});
+
+test('chart selection matches its records and supports keyboard investigation',async({page})=>{
+  await page.goto('./');
+  await page.click('[data-period="720"]');
+  const bar=page.locator('.chart-hit:not([data-count="0"])').first();
+  const count=Number(await bar.getAttribute('data-count'));
+  await bar.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#time-selection')).toBeVisible();
+  await expect(page.locator('[data-tab="all"]')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('#result-count')).toHaveText(`${count} matching record${count===1?'':'s'}`);
+  const selectedURL=page.url();
+  await page.reload();
+  await expect(page.locator('#result-count')).toHaveText(`${count} matching record${count===1?'':'s'}`);
+  expect(page.url()).toBe(selectedURL);
+  await page.click('#clear-time');
+  await expect(page.locator('#time-selection')).toBeHidden();
+  expect(new URL(page.url()).searchParams.has('from')).toBe(false);
+});
+
+test('export contains every matching record with snapshot context and chosen sorting',async({page})=>{
+  const snapshot=freshSnapshot();
+  await page.route('**/data/status.json*',route=>route.fulfill({json:snapshot}));
+  await page.goto('./?view=all&sort=oldest');
+  await expect(page.locator('#show-more')).toBeVisible();
+  const downloadPromise=page.waitForEvent('download');
+  await page.click('#export-view');
+  const download=await downloadPromise;
+  const exported=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
+  expect(exported.records.length).toBe(snapshot.incidents.length);
+  expect(exported.records.length).toBeGreaterThan(20);
+  expect(exported.snapshot_at).toBe(snapshot.generated_at);
+  expect(exported.view).toBe('all');
+  expect(exported.records.every(i=>typeof i.stale==='boolean'&&i.url.startsWith('https://'))).toBe(true);
+  const starts=exported.records.map(i=>i.started_at||'9999');
+  expect(starts).toEqual([...starts].sort());
+  await expect(page.locator('#timeline .incident-card').first()).toHaveAttribute('data-id',exported.records[0].id);
+  await page.selectOption('#sort-order','updated');
+  const latest=[...snapshot.incidents].sort((a,b)=>(b.updated_at||'').localeCompare(a.updated_at||''))[0];
+  await expect(page.locator('#timeline .incident-card').first()).toHaveAttribute('data-id',latest.id);
+});
+
+test('scan continuity distinguishes observed coverage, gaps and pre-collection time',async({page})=>{
+  const snapshot=freshSnapshot(),hour=Math.floor(Date.now()/3600000)*3600000;
+  snapshot.collection_started_at=new Date(hour-3*3600000).toISOString();
+  snapshot.snapshots=[{at:new Date(hour-3*3600000+60000).toISOString(),available_sources:17,total_sources:17},{at:new Date(hour-3600000+60000).toISOString(),available_sources:16,total_sources:17}];
+  await page.route('**/data/status.json*',route=>route.fulfill({json:snapshot}));
+  await page.goto('./');
+  await expect(page.locator('#scan-history .scan-hour')).toHaveCount(24);
+  await expect(page.locator('#scan-history .complete')).toHaveCount(1);
+  await expect(page.locator('#scan-history .partial')).toHaveCount(1);
+  await expect(page.locator('#scan-history .gap')).toHaveCount(1);
+  await expect(page.locator('#scan-history .unobserved')).toHaveCount(21);
+  await expect(page.locator('#scan-history-note')).toContainText('1 completed hour without a scan');
+});
+
+test('freshness expires across the matrix without waiting for another scan',async({page})=>{
+  const now=Date.now(),snapshot=freshSnapshot();
+  snapshot.generated_at=new Date(now-45*60000+5000).toISOString();
+  snapshot.providers.forEach(p=>{if(p.availability==='available')p.last_success_at=snapshot.generated_at;});
+  await page.clock.install({time:new Date(now)});
+  await page.route('**/data/status.json*',route=>route.fulfill({json:snapshot}));
+  await page.goto('./');
+  await expect(page.locator('#provider-matrix .provider-status.operational').first()).toBeVisible();
+  await page.clock.fastForward(16000);
+  await expect(page.locator('#metric-operational .metric-value')).toHaveText('00');
+  await expect(page.locator('#provider-matrix .provider-status.operational')).toHaveCount(0);
+  await expect(page.locator('#scan-state')).toHaveText('Snapshot is stale');
+});

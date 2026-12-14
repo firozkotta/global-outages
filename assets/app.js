@@ -5,8 +5,14 @@
   const labels = {operational:'Operational', incident:'Incident reported', maintenance:'Maintenance', advisory:'Advisory', no_reported_incidents:'No incidents reported', unknown:'Unverified', stale:'Stale data', unavailable:'Unavailable', investigating:'Investigating', identified:'Identified', monitoring:'Monitoring', active:'Active', scheduled:'Scheduled', in_progress:'In progress', verifying:'Verifying', resolved:'Resolved', completed:'Completed', postmortem:'Postmortem', no_longer_reported:'No longer reported', critical:'Critical', major:'Major', minor:'Minor', info:'Informational', confirmed:'Confirmed', suspected:'Suspected'};
   const colors = {critical:'#ff677d', major:'#f5ac64', minor:'#e8d376', unknown:'#91a1b7'};
   const rank = {critical:0, major:1, minor:2, unknown:3, info:4};
-  const state = {data:null, tab:'active', hours:24, limit:20, timezone:'local', transportFailed:false, loading:false};
-  try { state.timezone = localStorage.getItem('outage-timezone') === 'utc' ? 'utc' : 'local'; } catch { /* Storage may be disabled. */ }
+  const state = {data:null, tab:'active', hours:24, limit:20, timezone:'local', transportFailed:false, loading:false, scope:'all', watchlist:new Set(), timeWindow:null, restored:false, freshnessKey:''};
+  const initialParams=new URLSearchParams(location.search);
+  const viewKeys=['q','provider','category','severity','region','view','range','sort','scope','watch','from','to','tz','health'];
+  try {
+    state.timezone = localStorage.getItem('outage-timezone') === 'utc' ? 'utc' : 'local';
+    const saved=JSON.parse(localStorage.getItem('outage-watchlist')||'[]');
+    if(Array.isArray(saved))state.watchlist=new Set(saved.filter(id=>typeof id==='string').slice(0,100));
+  } catch { /* Storage may be disabled or contain an older format. */ }
   $('timezone').value = state.timezone;
   function node(tag, text, cls) { const n=document.createElement(tag); if(text!==undefined && text!==null)n.textContent=String(text); if(cls)n.className=cls; return n; }
   function append(parent, ...children) { children.forEach(c => c && parent.append(c)); return parent; }
@@ -39,16 +45,83 @@
     return `${days?days+'d ':''}${hours?hours+'h ':''}${minutes}m`;
   }
   function stale(p) {
-    return state.transportFailed || !p.last_success_at || p.availability!=='available' || Date.now()-Date.parse(p.last_success_at)>state.data.stale_after_minutes*60000;
+    return state.transportFailed || !Number.isFinite(Date.parse(p.last_success_at)) || p.availability!=='available' || Date.now()-Date.parse(p.last_success_at)>state.data.stale_after_minutes*60000;
   }
   function providerState(p) { return p.availability==='unavailable'?'unavailable':stale(p)?'stale':p.health; }
-  function isIncident(i) { return i.kind==='incident' && i.status!=='unknown'; }
+  function isIncident(i) { return i.kind==='incident' && i.status!=='unknown' && i.confidence==='confirmed'; }
   function values() { return Object.fromEntries(['provider','category','severity','region'].map(k=>[k,$(`filter-${k}`).value]).concat([['search',$('search').value.trim().toLowerCase()]])); }
   function matches(i, f=values()) {
-    return (!f.provider || i.provider_id===f.provider) && (!f.category || i.category===f.category) && (!f.severity || i.severity===f.severity) && (!f.region || (f.region==='unspecified' ? !i.regions.length : i.regions.includes(f.region))) && (!f.search || [i.title,i.provider,i.category,i.latest_update,...i.services,...i.regions].join(' ').toLowerCase().includes(f.search));
+    return (state.scope!=='watchlist' || state.watchlist.has(i.provider_id)) && (!f.provider || i.provider_id===f.provider) && (!f.category || i.category===f.category) && (!f.severity || i.severity===f.severity) && (!f.region || (f.region==='unspecified' ? !i.regions.length : i.regions.includes(f.region))) && (!f.search || [i.title,i.provider,i.category,i.latest_update,...i.services,...i.regions].join(' ').toLowerCase().includes(f.search));
   }
   function filteredIncidents() { return state.data.incidents.filter(i=>matches(i)); }
   function providerMap() { return new Map(state.data.providers.map(p=>[p.id,p])); }
+  function restoreView() {
+    if(state.restored)return;
+    state.restored=true;
+    if(['local','utc'].includes(initialParams.get('tz')))state.timezone=initialParams.get('tz');
+    $('timezone').value=state.timezone;
+    if(['active','maintenance','advisory','unverified','history','all'].includes(initialParams.get('view')))state.tab=initialParams.get('view');
+    if([24,168,720].includes(Number(initialParams.get('range'))))state.hours=Number(initialParams.get('range'));
+    if(initialParams.get('scope')==='watchlist') {
+      state.scope='watchlist';
+      if(initialParams.has('watch'))state.watchlist=new Set(initialParams.get('watch').split(',').slice(0,100));
+    }
+    const ids=new Set(state.data.providers.map(p=>p.id));
+    state.watchlist=new Set([...state.watchlist].filter(id=>ids.has(id)));
+    for(const [key,id] of [['provider','filter-provider'],['category','filter-category'],['severity','filter-severity'],['region','filter-region'],['sort','sort-order'],['health','provider-health']]) {
+      const value=initialParams.get(key);
+      if([...$(id).options].some(o=>o.value===value))$(id).value=value;
+    }
+    $('search').value=(initialParams.get('q')||'').slice(0,500);
+    const from=Date.parse(initialParams.get('from')),to=Date.parse(initialParams.get('to'));
+    if(Number.isFinite(from)&&Number.isFinite(to)&&to>from&&to-from<=31*86400000)state.timeWindow={start:from,end:to};
+  }
+  function viewURL() {
+    const url=new URL(location.href);viewKeys.forEach(k=>url.searchParams.delete(k));
+    const f=values();
+    for(const key of ['provider','category','severity','region'])if(f[key])url.searchParams.set(key,f[key]);
+    if($('search').value.trim())url.searchParams.set('q',$('search').value.trim());
+    if(state.tab!=='active')url.searchParams.set('view',state.tab);
+    if(state.hours!==24)url.searchParams.set('range',state.hours);
+    if($('sort-order').value!=='severity')url.searchParams.set('sort',$('sort-order').value);
+    if($('provider-health').value)url.searchParams.set('health',$('provider-health').value);
+    if(state.scope==='watchlist'){url.searchParams.set('scope','watchlist');url.searchParams.set('watch',[...state.watchlist].sort().join(','));}
+    if(state.timezone==='utc')url.searchParams.set('tz','utc');
+    if(state.timeWindow){url.searchParams.set('from',new Date(state.timeWindow.start).toISOString());url.searchParams.set('to',new Date(state.timeWindow.end).toISOString());}
+    return url;
+  }
+  function syncURL() { if(state.restored)history.replaceState(null,'',viewURL()); }
+  function jump(id) { $(id).scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'}); }
+  function updateControls() {
+    for(const [id,key,value] of [['timeline-tabs','tab',state.tab],['trend-ranges','period',String(state.hours)],['provider-scope','scope',state.scope]])for(const b of $(id).querySelectorAll('button')) {
+      const selected=b.dataset[key]===value;b.classList.toggle('active',selected);b.setAttribute('aria-pressed',String(selected));
+    }
+    $('watchlist-count').textContent=state.watchlist.size;
+    $('scope-note').textContent=state.scope==='watchlist'?`${state.watchlist.size} saved provider${state.watchlist.size===1?'':'s'} · timeline, chart and matrix are scoped to your watchlist.`:'Star providers in the health matrix to build your watchlist.';
+    $('time-selection').hidden=!state.timeWindow;
+    if(state.timeWindow)$('time-selection-label').textContent=`Started / first reported: ${fmt(new Date(state.timeWindow.start).toISOString())} – ${fmt(new Date(state.timeWindow.end).toISOString())}`;
+  }
+  function changeView() { state.limit=20;render();syncURL(); }
+  function resetFilters() {
+    ['search','filter-provider','filter-category','filter-severity','filter-region','provider-health'].forEach(id=>$(id).value='');
+    state.timeWindow=null;state.scope='all';
+  }
+  function selectTime(start,end) {state.timeWindow={start,end};state.tab='all';changeView();jump('incidents');}
+  function visibleRecords() {
+    return filteredIncidents().filter(i=>{
+      if(state.timeWindow){const time=Date.parse(i.started_at);if(!(time>=state.timeWindow.start&&time<state.timeWindow.end))return false;}
+      if(state.tab==='all')return state.timeWindow?i.kind==='incident':true;
+      if(state.tab==='history')return !i.active;
+      if(state.tab==='unverified')return i.active && (i.status==='unknown'||i.confidence==='suspected');
+      if(state.tab==='maintenance'||state.tab==='advisory')return i.active&&i.kind===state.tab;
+      return i.active&&isIncident(i);
+    }).sort((a,b)=>{
+      const recent=(b.updated_at||'').localeCompare(a.updated_at||'');
+      if($('sort-order').value==='updated')return recent;
+      if($('sort-order').value==='oldest')return (a.started_at||'9999').localeCompare(b.started_at||'9999')||recent;
+      return rank[a.severity]-rank[b.severity]||recent;
+    });
+  }
   function populateFilters() {
     function options(id, pairs, first) {
       const select=$(id), current=select.value;
@@ -68,7 +141,12 @@
     const operational=state.data.providers.filter(p=>providerState(p)==='operational').length;
     const unavailable=state.data.providers.length-available;
     const cards=[['critical','Critical incidents',counts.critical,'Confirmed · active','!'],['major','Major incidents',counts.major,'Confirmed · active','!'],['minor','Minor incidents',counts.minor,'Confirmed · active','~'],['operational','Operational',operational,'Explicit healthy status','✓'],['unavailable','Unavailable sources',unavailable,'Includes stale sources','?']];
-    $('summary').replaceChildren(...cards.map(([cls,label,count,description,symbol])=>append(node('div',null,`metric ${cls}`),append(node('div',null,'metric-top'),node('span',label),node('span',symbol,`metric-symbol ${cls}`)),node('div',String(count).padStart(2,'0'),'metric-value'),node('div',description,'metric-description'))));
+    const focused=$('summary').contains(document.activeElement)?document.activeElement.id:null;
+    $('summary').replaceChildren(...cards.map(([cls,label,count,description,symbol])=>{
+      const button=append(node('button',null,`metric ${cls}`),append(node('div',null,'metric-top'),node('span',label),node('span',symbol,`metric-symbol ${cls}`)),node('div',String(count).padStart(2,'0'),'metric-value'),node('div',description,'metric-description'));
+      button.type='button';button.id=`metric-${cls}`;button.dataset.metric=cls;button.setAttribute('aria-label',`${label}: ${count}. Show matching ${cls==='operational'||cls==='unavailable'?'providers':'incidents'}.`);return button;
+    }));
+    if(focused)$(focused)?.focus({preventScroll:true});
     const unrated=incidents.filter(i=>i.severity==='unknown').length;
     $('summary-caption').textContent=`Global summary · ${unrated} additional active incident${unrated===1?'':'s'} without a published severity. Stale records excluded.`;
     $('scan-time').replaceChildren(node('span','Last successful scan: '),timestamp(state.data.last_successful_scan));
@@ -86,9 +164,23 @@
     $('scan-detail').textContent=`${available} of ${state.data.providers.length} sources fresh · ${incidents.length} active confirmed incident${incidents.length===1?'':'s'}`;
     $('next-scan').textContent=overdue?`Overdue by ${duration(state.data.next_expected_scan)}`:fmt(state.data.next_expected_scan,true);
     $('next-scan').title='Expected cadence, not a guaranteed execution time. GitHub Actions can delay scheduled runs.';
-    const activeCount=state.data.incidents.filter(i=>i.active && isIncident(i)).length;
-    $('nav-count').textContent=activeCount;
-    $('active-count').textContent=activeCount;
+    $('nav-count').textContent=state.data.incidents.filter(i=>i.active&&isIncident(i)).length;
+    $('active-count').textContent=filteredIncidents().filter(i=>i.active&&isIncident(i)).length;
+  }
+  function renderContinuity() {
+    const now=Date.now(),end=Math.floor(now/3600000)*3600000+3600000,start=end-24*3600000;
+    const samples=(state.data.snapshots||[]).filter(s=>Number.isFinite(Date.parse(s.at))&&Date.parse(s.at)<=now&&Date.parse(s.at)>=start);
+    const began=Date.parse(state.data.collection_started_at),cells=[];let gaps=0;
+    for(let index=0;index<24;index++) {
+      const from=start+index*3600000,to=from+3600000,observed=samples.filter(s=>Date.parse(s.at)>=from&&Date.parse(s.at)<to);
+      const current=to>now,unobserved=to<=began;
+      const kind=observed.length?(observed.every(s=>s.available_sources===s.total_sources)?'complete':'partial'):unobserved||current?'unobserved':'gap';
+      if(kind==='gap')gaps++;
+      const label=`${fmt(new Date(from).toISOString())} – ${fmt(new Date(to).toISOString())}: ${observed.length?`${observed.length} scan${observed.length===1?'':'s'}, ${Math.min(...observed.map(s=>s.available_sources))}–${Math.max(...observed.map(s=>s.available_sources))} of ${state.data.providers.length} sources available`:unobserved?'collection had not started':current?'current hour, no scan yet':'no scan recorded'}.`;
+      const cell=node('span',null,`scan-hour ${kind}${current?' current':''}`);cell.title=label;cell.setAttribute('role','img');cell.setAttribute('aria-label',label);cells.push(cell);
+    }
+    $('scan-history').replaceChildren(...cells);
+    $('scan-history-note').textContent=`${samples.length} observed scans · ${gaps} completed hour${gaps===1?'':'s'} without a scan since collection began. This measures collection, not provider uptime.`;
   }
   function svgNode(tag, attrs, text) {
     const n=document.createElementNS('http://www.w3.org/2000/svg',tag);
@@ -97,13 +189,13 @@
     return n;
   }
   function renderTrends() {
-    const now=Date.now(), windowMs=state.hours*3600000, start=now-windowMs, count=state.hours===24?24:state.hours===168?7:30, step=windowMs/count;
+    const now=Date.parse(state.data.generated_at), windowMs=state.hours*3600000, start=now-windowMs, count=state.hours===24?24:state.hours===168?7:30, step=windowMs/count;
     const bins=Array.from({length:count},(_,index)=>({start:start+index*step,critical:0,major:0,minor:0,unknown:0}));
-    const records=filteredIncidents().filter(i=>i.kind==='incident' && Date.parse(i.started_at)>=start && Date.parse(i.started_at)<=now);
+    const records=filteredIncidents().filter(i=>i.kind==='incident' && Date.parse(i.started_at)>=start && Date.parse(i.started_at)<now);
     records.forEach(i=>{const bin=bins[Math.min(count-1,Math.floor((Date.parse(i.started_at)-start)/step))];bin[i.severity in colors?i.severity:'unknown']++;});
-    const max=Math.max(1,...bins.map(b=>b.critical+b.major+b.minor+b.unknown));
+    const max=Math.max(2,Math.ceil(Math.max(...bins.map(b=>b.critical+b.major+b.minor+b.unknown))/2)*2);
     const width=680,height=155,left=28,right=8,top=8,bottom=26,plotH=height-top-bottom,plotW=width-left-right;
-    const svg=svgNode('svg',{viewBox:`0 0 ${width} ${height}`,role:'img','aria-label':`${records.length} recorded incidents in the last ${state.hours===24?'24 hours':state.hours/24+' days'}. Missing records are not proof of uptime.`});
+    const svg=svgNode('svg',{viewBox:`0 0 ${width} ${height}`,role:'group','aria-label':`${records.length} recorded incidents in the last ${state.hours===24?'24 hours':state.hours/24+' days'}. Select a time bucket to investigate. Missing records are not proof of uptime.`});
     [0,.5,1].forEach(f=>{
       const y=top+plotH*(1-f);
       svg.append(svgNode('line',{x1:left,x2:width-right,y1:y,y2:y,class:'chart-grid'}));
@@ -116,6 +208,13 @@
         const h=bin[severity]/max*plotH;
         if(h){const bar=svgNode('rect',{x,y:bottomY-h,width:barW,height:h,rx:2,fill:colors[severity]});bar.append(svgNode('title',{},`${fmt(new Date(bin.start).toISOString())} · ${bin[severity]} ${severity==='unknown'?'unrated':severity}`));svg.append(bar);bottomY-=h;}
       });
+      const total=bin.critical+bin.major+bin.minor+bin.unknown;
+      const selectedMid=state.timeWindow?(state.timeWindow.start+state.timeWindow.end)/2:NaN;
+      const hit=svgNode('rect',{x:left+index*plotW/count,y:top,width:plotW/count,height:plotH,class:`chart-hit${selectedMid>=bin.start&&selectedMid<bin.start+step?' selected':''}`,role:'button',tabindex:0,'data-bin':index,'data-count':total,'aria-label':`Show ${total} incident records from ${fmt(new Date(bin.start).toISOString())} to ${fmt(new Date(bin.start+step).toISOString())}`});
+      hit.append(svgNode('title',{},`${total} incident records · select to investigate`));
+      hit.addEventListener('click',()=>selectTime(bin.start,bin.start+step));
+      hit.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();selectTime(bin.start,bin.start+step);}});
+      svg.append(hit);
       if([0,Math.floor((count-1)/2),count-1].includes(index)) {
         const dateOptions=state.hours===24?{hour:'2-digit',minute:'2-digit',hour12:false}:{month:'short',day:'numeric'};
         if(state.timezone==='utc')dateOptions.timeZone='UTC';
@@ -125,10 +224,10 @@
     });
     $('trend-chart').replaceChildren(svg);
     $('trend-total').textContent=records.length;
-    $('history-note').textContent=`Source history plus observations since ${fmt(state.data.collection_started_at)}. Feed windows vary; missing records do not imply uptime. Filters apply to this chart.`;
+    $('history-note').textContent=`Select a bar to investigate its records. Window ends at the snapshot: ${fmt(state.data.generated_at)}. Source history is incomplete; missing records do not imply uptime. Provider filters apply.`;
     const table=node('table'),thead=node('thead'),tbody=node('tbody');
     const head=node('tr');['Bucket start','Critical','Major','Minor','Unrated'].forEach(t=>{const th=node('th',t);th.scope='col';head.append(th);});thead.append(head);
-    bins.forEach(bin=>{const row=node('tr');[fmt(new Date(bin.start).toISOString()),bin.critical,bin.major,bin.minor,bin.unknown].forEach(t=>row.append(node('td',t)));tbody.append(row);});
+    bins.forEach(bin=>{const row=node('tr'),button=node('button',fmt(new Date(bin.start).toISOString()));button.addEventListener('click',()=>selectTime(bin.start,bin.start+step));row.append(append(node('td'),button));[bin.critical,bin.major,bin.minor,bin.unknown].forEach(t=>row.append(node('td',t)));tbody.append(row);});
     $('chart-table').replaceChildren(append(table,thead,tbody));
   }
   function card(i,map) {
@@ -154,46 +253,56 @@
     if(i.regions.length)metadata.append(node('span',i.regions.join(' · ')));
     el.append(metadata);
     if(i.latest_update) {
-      const details=node('details',null,'update');details.append(node('summary','Latest provider update'),node('p',i.latest_update));
+      el.append(node('p',i.latest_update,'update-preview'));
+      const details=node('details',null,'update');details.id=`update-${i.id}`;const toggle=node('summary','Read full provider update');toggle.id=`update-toggle-${i.id}`;details.append(toggle,node('p',i.latest_update));
       el.append(details);
     }
     const tags=node('div',null,'service-tags');
     (i.services.length?i.services.slice(0,5):['Affected services not specified']).forEach(s=>tags.append(node('span',s,'service-tag')));
-    if(i.services.length>5){const more=node('span',`+${i.services.length-5} services`,'service-tag');more.title=i.services.join(', ');tags.append(more);}
+    if(i.services.length>5){
+      tags.append(node('span',`+${i.services.length-5} services`,'service-tag'));
+      const details=node('details',null,'service-details'),toggle=node('summary',`View all ${i.services.length} affected services`),all=node('div',null,'service-tags');
+      details.id=`services-${i.id}`;toggle.id=`services-toggle-${i.id}`;i.services.forEach(s=>all.append(node('span',s,'service-tag')));el.append(append(details,toggle,all));
+    }
     el.append(append(node('div',null,'card-footer'),tags,safeLink('Original source',i.url)));
     return el;
   }
   function renderTimeline() {
     const map=providerMap();
-    const openIds=new Set([...$('timeline').querySelectorAll('article:has(details[open])')].map(n=>n.dataset.id));
-    const records=filteredIncidents().filter(i=>{
-      if(state.tab==='history')return !i.active;
-      if(state.tab==='unverified')return i.active && (i.status==='unknown' || i.confidence==='suspected');
-      if(state.tab==='maintenance' || state.tab==='advisory')return i.active && i.kind===state.tab;
-      return i.active && isIncident(i);
-    }).sort((a,b)=>state.tab==='active'?(rank[a.severity]-rank[b.severity] || (b.updated_at||'').localeCompare(a.updated_at||'')):(b.updated_at||'').localeCompare(a.updated_at||''));
+    const openIds=new Set([...$('timeline').querySelectorAll('details[open]')].map(n=>n.id));
+    const records=visibleRecords();
     $('result-count').textContent=`${records.length} matching record${records.length===1?'':'s'}`;
     if(records.length)$('timeline').replaceChildren(...records.slice(0,state.limit).map(i=>card(i,map)));
-    else $('timeline').replaceChildren(append(node('div',null,'empty-state'),node('strong','No matching records'),node('span','Try another view or reset your filters. Source availability is shown below.')));
+    else $('timeline').replaceChildren(append(node('div',null,'empty-state'),node('strong',state.scope==='watchlist'&&!state.watchlist.size?'Your watchlist is empty':'No matching records'),node('span',state.scope==='watchlist'&&!state.watchlist.size?'Choose All providers, then star the providers you depend on in the health matrix.':'Try another view or reset your filters. Source availability is shown below.')));
     $('show-more').hidden=records.length<=state.limit;
-    $('timeline').querySelectorAll('article').forEach(n=>{const details=n.querySelector('details');if(details)details.open=openIds.has(n.dataset.id);});
+    $('timeline').querySelectorAll('details').forEach(n=>{n.open=openIds.has(n.id);});
     $('show-more').textContent=`Show more (${Math.max(0,records.length-state.limit)} remaining)`;
+    $('export-view').disabled=!records.length;
+    const staleCount=records.filter(i=>i.stale||stale(map.get(i.provider_id))).length;
+    $('view-context').textContent=`${state.scope==='watchlist'?'Watchlist':'All providers'} · ${records.length} matching record${records.length===1?'':'s'}${staleCount?` · ${staleCount} last known / stale`:''}. Export includes every match.`;
   }
   function renderProviders() {
     const f=values(), matching=filteredIncidents();
     const openIds=new Set([...$('provider-matrix').querySelectorAll('details[open]')].map(n=>n.dataset.id));
-    const providers=state.data.providers.filter(p=>(!f.provider||f.provider===p.id)&&(!f.category||f.category===p.category)&&(!f.search||[p.name,p.category,...p.components.map(c=>c.name)].join(' ').toLowerCase().includes(f.search)||matching.some(i=>i.provider_id===p.id))&&(!(f.severity||f.region)||matching.some(i=>i.provider_id===p.id)));
+    const healthFilter=$('provider-health').value;
+    const providers=state.data.providers.filter(p=>{
+      const health=providerState(p);
+      return (state.scope!=='watchlist'||state.watchlist.has(p.id))&&(!healthFilter||(healthFilter==='unavailable'?['stale','unavailable'].includes(health):health===healthFilter))&&(!f.provider||f.provider===p.id)&&(!f.category||f.category===p.category)&&(!f.search||[p.name,p.category,...p.components.map(c=>c.name)].join(' ').toLowerCase().includes(f.search)||matching.some(i=>i.provider_id===p.id))&&(!(f.severity||f.region)||matching.some(i=>i.provider_id===p.id));
+    });
     const cards=providers.map(p=>{
-      const health=providerState(p),details=node('details',null,'provider-card');details.dataset.id=p.id;details.open=openIds.has(p.id);
+      const health=providerState(p),details=node('details',null,'provider-card');details.dataset.id=p.id;details.open=openIds.has(p.id);details.id=`provider-${p.id}`;
       const initials=p.name==='AWS'?'AWS':p.name.replace('Microsoft ','').replace('Atlassian ','').split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
-      details.append(append(node('summary'),append(node('div',null,'provider-title'),node('span',initials,'provider-avatar'),append(node('div'),node('h3',p.name),node('small',p.category))),node('span',labels[health]||health,`provider-status ${health}`)));
+      const toggle=append(node('summary'),append(node('div',null,'provider-title'),node('span',initials,'provider-avatar'),append(node('div'),node('h3',p.name),node('small',p.category))),node('span',labels[health]||health,`provider-status ${health}`));toggle.id=`provider-toggle-${p.id}`;details.append(toggle);
       const content=node('div',null,'provider-detail');
       content.append(node('p',p.scope),append(node('p','Last successful collection: '),timestamp(p.last_success_at)));
       if(stale(p) && p.last_success_at)content.append(node('p',`Last known service state: ${labels[p.health]||p.health}. Current state is unknown.`));
       if(p.error)content.append(node('p',p.error,'error-text'));
       p.warnings.forEach(w=>content.append(node('p',w,'error-text')));
       if(p.components.length){const list=node('ul',null,'component-list');p.components.forEach(c=>list.append(append(node('li'),node('span',c.name),node('span',c.status.replaceAll('_',' '),c.status==='operational'?'operational':'major'))));content.append(list);}
-      content.append(safeLink('Official status',p.url),node('span',' · '),safeLink('Public feed',p.endpoint));details.append(content);return details;
+      content.append(safeLink('Official status',p.url),node('span',' · '),safeLink('Public feed',p.endpoint));details.append(content);
+      const watched=state.watchlist.has(p.id),watch=node('button',watched?'★':'☆','watch-button');watch.id=`watch-${p.id}`;watch.type='button';watch.setAttribute('aria-pressed',String(watched));watch.setAttribute('aria-label',`${watched?'Remove':'Add'} ${p.name} ${watched?'from':'to'} watchlist`);
+      watch.addEventListener('click',()=>{if(state.watchlist.has(p.id))state.watchlist.delete(p.id);else state.watchlist.add(p.id);try{localStorage.setItem('outage-watchlist',JSON.stringify([...state.watchlist]));}catch{$('action-feedback').textContent='Browser storage is unavailable. Your watchlist will last for this session.';}changeView();});
+      return append(node('div',null,'provider-tile'),details,watch);
     });
     $('provider-matrix').replaceChildren(...(cards.length?cards:[node('div','No providers match these filters.','empty-state')]));
     $('provider-count').textContent=`${providers.length} / ${state.data.providers.length} providers · expand for source details`;
@@ -201,7 +310,13 @@
   function renderSources() {
     $('external-sources').replaceChildren(...state.data.external_sources.map(s=>append(node('article',null,'external-card'),node('h3',s.name),node('p',s.reason),safeLink('Visit source',s.url),safeLink('API documentation',s.docs))));
   }
-  function render() { if(!state.data)return;renderSummary();renderTrends();renderTimeline();renderProviders(); }
+  function render() {
+    if(!state.data)return;
+    const focused=document.activeElement?.id;
+    updateControls();renderSummary();renderTrends();renderTimeline();renderProviders();renderContinuity();
+    state.freshnessKey=state.data.providers.map(p=>providerState(p)).join('|');
+    if(focused&&document.activeElement===document.body)$(focused)?.focus({preventScroll:true});
+  }
   function validate(data) {
     if(data.schema_version!==1 || !Number.isFinite(Date.parse(data.generated_at)) || !Array.isArray(data.providers) || !data.providers.length || !Array.isArray(data.incidents) || !Array.isArray(data.external_sources) || !Number.isFinite(data.stale_after_minutes))throw new Error('Snapshot schema is invalid');
     const ids=new Set(data.providers.map(p=>p.id));
@@ -218,7 +333,7 @@
       const data=validate(await response.json());
       if(state.data && Date.parse(data.generated_at)<Date.parse(state.data.generated_at))throw new Error('Server returned an older snapshot');
       state.data=data;state.transportFailed=false;$('load-error').hidden=true;
-      populateFilters();render();renderSources();
+      populateFilters();restoreView();render();renderSources();syncURL();
     } catch(error) {
       state.transportFailed=true;
       $('load-error').textContent=state.data?'Could not refresh the published snapshot. Showing stale, last-known data. Automatic retry in 60 seconds.':'The collected snapshot could not be loaded. No service health can be confirmed. Use Refresh data to retry.';
@@ -228,18 +343,40 @@
     } finally {state.loading=false;$('refresh').disabled=false;}
   }
   $('refresh').addEventListener('click',refresh);
-  $('timezone').addEventListener('change',()=>{state.timezone=$('timezone').value;try{localStorage.setItem('outage-timezone',state.timezone);}catch{}render();});
-  ['search','filter-provider','filter-category','filter-severity','filter-region'].forEach(id=>$(id).addEventListener(id==='search'?'input':'change',()=>{state.limit=20;render();}));
-  $('clear-filters').addEventListener('click',()=>{['search','filter-provider','filter-category','filter-severity','filter-region'].forEach(id=>$(id).value='');state.limit=20;render();});
+  $('timezone').addEventListener('change',()=>{state.timezone=$('timezone').value;try{localStorage.setItem('outage-timezone',state.timezone);}catch{}changeView();});
+  ['search','filter-provider','filter-category','filter-severity','filter-region','sort-order','provider-health'].forEach(id=>$(id).addEventListener(id==='search'?'input':'change',changeView));
+  $('clear-filters').addEventListener('click',()=>{resetFilters();changeView();});
+  $('clear-time').addEventListener('click',()=>{state.timeWindow=null;changeView();});
   $('show-more').addEventListener('click',()=>{state.limit+=20;renderTimeline();});
-  $('timeline-tabs').addEventListener('click',event=>{const button=event.target.closest('button[data-tab]');if(!button)return;state.tab=button.dataset.tab;state.limit=20;for(const b of $('timeline-tabs').querySelectorAll('button')){b.classList.toggle('active',b===button);b.setAttribute('aria-pressed',String(b===button));}if(state.data)renderTimeline();});
-  $('trend-ranges').addEventListener('click',event=>{const button=event.target.closest('button[data-period]');if(!button)return;state.hours=Number(button.dataset.period);for(const b of $('trend-ranges').querySelectorAll('button')){b.classList.toggle('active',b===button);b.setAttribute('aria-pressed',String(b===button));}if(state.data)renderTrends();});
+  $('timeline-tabs').addEventListener('click',event=>{const button=event.target.closest('button[data-tab]');if(!button)return;state.tab=button.dataset.tab;changeView();});
+  $('trend-ranges').addEventListener('click',event=>{const button=event.target.closest('button[data-period]');if(!button)return;state.hours=Number(button.dataset.period);state.timeWindow=null;changeView();});
+  $('provider-scope').addEventListener('click',event=>{const button=event.target.closest('button[data-scope]');if(button){state.scope=button.dataset.scope;changeView();}});
+  $('summary').addEventListener('click',event=>{
+    const button=event.target.closest('[data-metric]');if(!button||!state.data)return;
+    resetFilters();state.tab='active';$('sort-order').value='severity';
+    const key=button.dataset.metric;
+    if(['critical','major','minor'].includes(key)){$('filter-severity').value=key;changeView();jump('incidents');}
+    else{$('provider-health').value=key;changeView();jump('providers');}
+  });
+  $('share-view').addEventListener('click',async()=>{
+    const url=viewURL();url.hash='incidents';
+    try{await navigator.clipboard.writeText(url.href);$('action-feedback').textContent='View link copied. It includes filters and the selected provider scope.';}
+    catch{$('share-fallback').hidden=false;$('share-url').value=url.href;$('share-url').focus();$('share-url').select();$('action-feedback').textContent='Clipboard access is unavailable. Copy the link from the field above.';}
+  });
+  $('close-share').addEventListener('click',()=>{$('share-fallback').hidden=true;$('action-feedback').textContent='';$('share-view').focus();});
+  $('export-view').addEventListener('click',()=>{
+    if(!state.data)return;
+    const map=providerMap(),records=visibleRecords().map(i=>({...i,stale:i.stale||stale(map.get(i.provider_id))}));
+    const payload={exported_at:new Date().toISOString(),snapshot_at:state.data.generated_at,view:state.tab,filters:values(),scope:state.scope,watchlist:state.scope==='watchlist'?[...state.watchlist]:undefined,time_window:state.timeWindow,records};
+    const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)+'\n'],{type:'application/json'})),link=node('a');link.href=url;link.download=`global-outages-${state.tab}-${new Date().toISOString().slice(0,10)}.json`;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    $('action-feedback').textContent=`Exported ${records.length} matching record${records.length===1?'':'s'} with source links and snapshot time.`;
+  });
   document.querySelectorAll('.nav-link').forEach(link=>link.addEventListener('click',()=>{document.querySelectorAll('.nav-link').forEach(l=>l.classList.toggle('selected',l===link));}));
   function clock(){ $('utc-clock').textContent=new Date().toLocaleTimeString('en-GB',{timeZone:'UTC',hour12:false})+' UTC'; }
   clock();setInterval(clock,1000);
   setInterval(()=>{if(!document.hidden)refresh();},60000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){render();refresh();}});
   // Age the current snapshot even if a provider scan or browser request stalls.
-  setInterval(()=>{if(state.data)renderSummary();},15000);
+  setInterval(()=>{if(state.data){const key=state.data.providers.map(p=>providerState(p)).join('|');if(key!==state.freshnessKey)render();else renderSummary();}},15000);
   refresh();
 })();

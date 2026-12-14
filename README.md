@@ -21,6 +21,26 @@ package installation or provider credentials required.
 - 24-hour, 7-day and 30-day incident charts with an accessible data table.
 - Latest scan attempt, last successful scan, coverage and next expected scan.
 
+### Investigation tools
+
+- Select a summary card to inspect its severity or provider health group.
+- Star providers in the health matrix and switch to **My watchlist** to focus the
+  timeline, chart and matrix. The watchlist stays in your browser's local storage.
+  Global summary cards always describe all providers.
+- Sort records by severity, latest update or earliest start. Updates have a visible
+  preview; expand any record to read the full update and all affected services.
+- Select a chart bar (or its accessible table row) to inspect records started or
+  first reported in that bucket. Chart windows end at the snapshot timestamp, so
+  counts stay consistent while the snapshot is unchanged.
+- **Copy view link** copies a URL preserving filters, tab, sorting, time selection and
+  watchlist scope. Shared watchlist IDs are in the URL; visiting a link does not
+  overwrite the recipient's saved watchlist unless they edit it.
+- **Export JSON** downloads every matching record, including those beyond the
+  first page, with source links, snapshot time and current stale indicators.
+- The 24-hour scan strip shows observed collection coverage and hours with no
+  recorded scans. It is not an uptime percentage or a guarantee of four scans per
+  hour. Hours before collection began are marked separately.
+
 **This aggregates provider publications; it is not a distributed availability
 probe.** Failed requests, malformed responses and stale snapshots never count as
 operational. “No incidents reported” from a limited feed is not a healthy-service
@@ -104,7 +124,9 @@ npm run test:browser
 
 Playwright checks desktop/mobile layout, filtering, chart ranges, UTC switching,
 failed refresh, failed first load, stale snapshots, safe rendering and 60-second
-refresh. It starts/stops a local server automatically. To test the live site, set
+refresh. It also covers watchlist persistence, share links, export completeness,
+chart investigation, sorting, scan gaps and confirmed-versus-suspected counts.
+It starts/stops a local server automatically. To test the live site, set
 `DASHBOARD_URL=https://firozkotta.github.io/global-outages/`.
 
 ## Collection and data contract

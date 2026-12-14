@@ -456,7 +456,7 @@ def assemble(settings, states, previous, history, now):
     for state in states:
         state["incidents"] = [i for i in state["incidents"] if i["active"]]
     available = sum(s["availability"] == "available" for s in states)
-    countable = [i for i in items if i["active"] and not i["stale"] and i["kind"] == "incident" and i["status"] != "unknown"]
+    countable = [i for i in items if i["active"] and not i["stale"] and i["kind"] == "incident" and i["status"] != "unknown" and i.get("confidence") == "confirmed"]
     counts = {level: sum(i["severity"] == level for i in countable) for level in ("critical", "major", "minor", "unknown")}
     counts.update(operational=sum(s["availability"] == "available" and s["health"] == "operational" for s in states), unavailable=len(states)-available)
     scan_id = iso(now)
