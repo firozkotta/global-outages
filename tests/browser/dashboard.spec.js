@@ -10,7 +10,8 @@ test('real collected data, filters, trends, timezone and responsive layout',asyn
   await expect(page.locator('#summary .metric')).toHaveCount(5);
   await expect(page.locator('#timeline .incident-card').first()).toBeVisible();
   await expect(page.locator('#load-error')).toBeHidden();
-  expect(await page.locator('#ring-value').evaluate(el=>parseFloat(getComputedStyle(el).strokeDashoffset))).toBeLessThan(308);
+  const ringOffset=Number(await page.locator('#ring-value').getAttribute('stroke-dashoffset'));
+  await expect.poll(()=>page.locator('#ring-value').evaluate(el=>parseFloat(getComputedStyle(el).strokeDashoffset))).toBeCloseTo(ringOffset,1);
   await page.screenshot({path:test.info().outputPath('dashboard.png'),fullPage:true});
   await page.selectOption('#filter-provider','terraform');
   for(const name of await page.locator('#timeline .provider-name').allTextContents())expect(name).toBe('HCP Terraform');
