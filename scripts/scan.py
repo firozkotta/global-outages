@@ -235,12 +235,18 @@ def collect_google(p, body):
         raise SchemaError("Expected Google incident array")
     items = []
     for row in rows:
-        if not isinstance(row, dict) or not date(row.get("begin")) or "end" not in row:
+        if not isinstance(row, dict) or not date(row.get("begin")):
             raise SchemaError("Invalid Google incident lifecycle")
         update = row.get("most_recent_update") or {}
+        # Workspace may omit end on an open event; require an explicit source status.
+        if "end" not in row and update.get("status") not in {"SERVICE_DISRUPTION", "SERVICE_OUTAGE", "AVAILABLE"}:
+            raise SchemaError("Invalid Google incident lifecycle")
+        if row.get("end") and not date(row["end"]):
+            raise SchemaError("Invalid Google incident end time")
+        closed = bool(row.get("end")) or update.get("status") == "AVAILABLE"
         locations = row.get("currently_affected_locations") or row.get("previously_affected_locations") or []
         items.append(incident(p, row.get("id"), row.get("external_desc"),
-            status="resolved" if row.get("end") else "investigating", active=not bool(row.get("end")),
+            status="resolved" if closed else "investigating", active=not closed,
             severity={"high":"critical", "medium":"major", "low":"minor"}.get(row.get("severity"), "unknown"),
             started_at=stamp(row["begin"]), start_basis="source_start", ended_at=stamp(row.get("end")),
             updated_at=stamp(row.get("modified")), latest_update=update.get("text", ""),
@@ -525,18 +531,33 @@ def main():
     args = parser.parse_args()
     settings = load_json(args.config, {})
     validate_config(settings)
+    try:
+        from . import connectivity
+    except ImportError:
+        import connectivity
+    connectivity.validate_sources(settings.get("connectivity_sources", []))
     previous = load_json(args.data_dir / "status.json", {})
     history = load_json(args.data_dir / "history.json", {})
     cached = {p["id"]: p for p in previous.get("providers", [])}
+    evidence_cached = {s["id"]: s for s in previous.get("connectivity_sources", [])}
     now = datetime.now(UTC)
     with concurrent.futures.ThreadPoolExecutor(max_workers=settings["max_workers"]) as pool:
-        states = list(pool.map(lambda p: collect_provider(p, settings, cached.get(p["id"]), now), settings["providers"]))
+        provider_jobs = [pool.submit(collect_provider, p, settings, cached.get(p["id"]), now) for p in settings["providers"]]
+        evidence_jobs = [pool.submit(connectivity.collect_source, s, settings, evidence_cached.get(s["id"]), now) for s in settings.get("connectivity_sources", [])]
+        states = [job.result() for job in provider_jobs]
+        evidence = [job.result() for job in evidence_jobs]
     # Timestamp completion, not the start of a potentially slow scan.
-    output, history = assemble(settings, states, previous, history, datetime.now(UTC))
+    finished = datetime.now(UTC)
+    evidence_history = connectivity.retain_history(history.get("connectivity_history", []), evidence, finished, settings["retention_days"])
+    output, history = assemble(settings, states, previous, history, finished)
+    output.update(connectivity_sources=evidence, connectivity_history=evidence_history)
+    history["connectivity_history"] = evidence_history
     atomic_json(args.data_dir / "history.json", history)
     atomic_json(args.data_dir / "status.json", output)
     for state in states:
         print(f"{state['id']:16} {state['availability']:12} {state['health']:22} {len(state['incidents']):3} active | {state['error'] or '; '.join(state['warnings']) or 'OK'}")
+    for state in evidence:
+        print(f"{state['id']:16} {state['availability']:12} independent evidence    {len(state['observations']):3} rows | {state['error'] or '; '.join(state['warnings']) or 'OK'}")
     print(f"Scan {output['scan_status']}: {len(output['incidents'])} retained incidents; {output['generated_at']}")
     # Source failures are published as data. Code/config/storage failures still
     # exit nonzero, and therefore cannot replace a working Pages deployment.

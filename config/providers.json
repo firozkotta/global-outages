@@ -24,7 +24,28 @@
     {"id":"openai","name":"OpenAI","category":"AI platforms","adapter":"statuspage","endpoint":"https://status.openai.com/api/v2/summary.json","url":"https://status.openai.com/","scope":"Public aggregate service status; individual tiers, models and features may differ."},
     {"id":"docker","name":"Docker","category":"Developer tools","adapter":"statuspage","endpoint":"https://www.dockerstatus.com/api/v2/summary.json","url":"https://www.dockerstatus.com/","scope":"Public Docker services. Incident history is also required when summary omits incidents."},
     {"id":"snowflake","name":"Snowflake","category":"Data platforms","adapter":"statuspage","endpoint":"https://status.snowflake.com/api/v2/summary.json","url":"https://status.snowflake.com/","scope":"Public Snowflake services and published regional components."},
-    {"id":"fastly","name":"Fastly","category":"Network & CDN","adapter":"fastly_rss","endpoint":"https://www.fastlystatus.com/rss/","url":"https://www.fastlystatus.com/","scope":"Public RSS updates, deduplicated by incident URL. Private security/account updates are excluded. Missing lifecycle or severity stays unknown.","docs":"https://www.fastly.com/documentation/guides/observability/fastly-status/"}
+    {"id":"fastly","name":"Fastly","category":"Network & CDN","adapter":"fastly_rss","endpoint":"https://www.fastlystatus.com/rss/","url":"https://www.fastlystatus.com/","scope":"Public RSS updates, deduplicated by incident URL. Private security/account updates are excluded. Missing lifecycle or severity stays unknown.","docs":"https://www.fastly.com/documentation/guides/observability/fastly-status/"},
+    {"id":"google-workspace","name":"Google Workspace","category":"Productivity","adapter":"google","endpoint":"https://www.google.com/appsstatus/dashboard/incidents.json","url":"https://www.google.com/appsstatus/dashboard/","scope":"Public Workspace incidents, including Gmail, Drive, Meet, Calendar and ChromeOS. Separate from Google Cloud; no tenant-specific health. An empty incident feed does not establish operational status.","docs":"https://www.google.com/appsstatus/dashboard/incidents.schema.json"},
+    {"id":"claude","name":"Anthropic · Claude","category":"AI platforms","adapter":"statuspage","endpoint":"https://status.claude.com/api/v2/summary.json","url":"https://status.claude.com/","scope":"Public Claude services, API and published components. Aggregate status may differ from individual models or customer experience.","docs":"https://status.claude.com/api"},
+    {"id":"stripe","name":"Stripe","category":"Payments","adapter":"statuspage","endpoint":"https://www.stripestatus.com/api/v2/summary.json","url":"https://www.stripestatus.com/","scope":"Public Stripe services and incidents. Does not imply availability of individual banks, merchants or payment methods.","docs":"https://www.stripestatus.com/api"},
+    {"id":"digitalocean","name":"DigitalOcean","category":"Cloud infrastructure","adapter":"statuspage","endpoint":"https://status.digitalocean.com/api/v2/summary.json","url":"https://status.digitalocean.com/","scope":"Public DigitalOcean components, regional services and scheduled maintenance. Region names remain service labels unless the feed supplies structured geography.","docs":"https://status.digitalocean.com/api"}
+  ],
+  "connectivity_sources": [
+    {
+      "id":"ripe-atlas","name":"RIPE Atlas","adapter":"atlas","endpoint":"https://atlas.ripe.net/api/v2/","url":"https://atlas.ripe.net/",
+      "scope":"Fixed sample of 18 public probes in the US, Brazil, Germany, South Africa, India and Australia. IPv4 ping to A-root and K-root only. A probe/path observation is not a country-wide outage or a DNS service test.",
+      "docs":"https://atlas.ripe.net/docs/getting-started/built-in-measurements/",
+      "attribution":"RIPE Atlas / RIPE NCC · public measurements",
+      "probe_ids":[28,32,202,6349,6410,6602,555,706,882,3454,6569,6779,385,2501,6953,203,1000,1002],
+      "measurements":[{"id":1001,"name":"K-root","target_ip":"193.0.14.129"},{"id":1009,"name":"A-root","target_ip":"198.41.0.4"}],
+      "versions":3,"evidence_max_age_minutes":20
+    },
+    {
+      "id":"ioda","name":"IODA · Georgia Tech","adapter":"ioda","endpoint":"https://api.ioda.inetintel.cc.gatech.edu/v2/outages/events","url":"https://ioda.inetintel.cc.gatech.edu/",
+      "scope":"Country-level automated connectivity detections overlapping the last 24 hours, up to 100 events. Detector scores are not provider severity or affected-user percentages. Empty results do not establish internet availability.",
+      "docs":"https://api.ioda.inetintel.cc.gatech.edu/v2/","attribution":"IODA, Georgia Institute of Technology · experimental research observations",
+      "window_hours":24,"page_size":50,"max_pages":2
+    }
   ],
   "external_sources": [
     {"name":"Downdetector","url":"https://downdetector.com/","docs":"https://downdetectorapi.com/","status":"not_integrated","reason":"Enterprise API requires a commercial agreement and API credentials. Public pages are not scraped."},

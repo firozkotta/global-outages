@@ -166,7 +166,7 @@
       button.classList.toggle('selected',selected);
     });
     const unrated=incidents.filter(i=>i.severity==='unknown').length;
-    $('summary-caption').textContent=`Global summary · ${unrated} additional active incident${unrated===1?'':'s'} without a published severity. Stale records excluded.`;
+    $('summary-caption').textContent=`Provider summary · ${unrated} additional active incident${unrated===1?'':'s'} without a published severity. Stale records and independent measurements excluded.`;
     $('scan-time').replaceChildren(node('span','Last successful scan: '),timestamp(state.data.last_successful_scan));
     $('last-attempt').replaceChildren(timestamp(state.data.generated_at));
     const pct=Math.round(available/state.data.providers.length*100);
@@ -179,7 +179,7 @@
     const overdue=Date.now()>Date.parse(state.data.next_expected_scan);
     $('scan-banner').classList.toggle('warning',Boolean(unavailable || age>state.data.stale_after_minutes*60000));
     $('scan-state').textContent=state.transportFailed?'Snapshot refresh failed':age>state.data.stale_after_minutes*60000?'Snapshot is stale':unavailable?'Monitoring with coverage gaps':'Monitoring public service feeds';
-    $('scan-detail').textContent=`${available} of ${state.data.providers.length} sources fresh · ${incidents.length} active confirmed incident${incidents.length===1?'':'s'}`;
+    $('scan-detail').textContent=`${available} of ${state.data.providers.length} provider feeds fresh · ${incidents.length} active confirmed incident${incidents.length===1?'':'s'}`;
     $('next-scan').textContent=overdue?`Overdue by ${duration(state.data.next_expected_scan)}`:fmt(state.data.next_expected_scan,true);
     $('next-scan').title='Expected cadence, not a guaranteed execution time. GitHub Actions can delay scheduled runs.';
     $('nav-count').textContent=state.data.incidents.filter(i=>i.active&&isIncident(i)).length;
@@ -194,7 +194,8 @@
       const current=to>now,unobserved=to<=began;
       const kind=observed.length?(observed.every(s=>s.available_sources===s.total_sources)?'complete':'partial'):unobserved||current?'unobserved':'gap';
       if(kind==='gap')gaps++;
-      const label=`${fmt(new Date(from).toISOString())} – ${fmt(new Date(to).toISOString())}: ${observed.length?`${observed.length} scan${observed.length===1?'':'s'}, ${Math.min(...observed.map(s=>s.available_sources))}–${Math.max(...observed.map(s=>s.available_sources))} of ${state.data.providers.length} sources available`:unobserved?'collection had not started':current?'current hour, no scan yet':'no scan recorded'}.`;
+      const coverage=[...new Set(observed.map(s=>`${s.available_sources}/${s.total_sources}`))].join(', ');
+      const label=`${fmt(new Date(from).toISOString())} – ${fmt(new Date(to).toISOString())}: ${observed.length?`${observed.length} scan${observed.length===1?'':'s'}, source coverage ${coverage}`:unobserved?'collection had not started':current?'current hour, no scan yet':'no scan recorded'}.`;
       const cell=node('span',null,`scan-hour ${kind}${current?' current':''}`);cell.title=label;cell.setAttribute('role','img');cell.setAttribute('aria-label',label);cells.push(cell);
     }
     $('scan-history').replaceChildren(...cells);
@@ -328,11 +329,87 @@
   function renderSources() {
     $('external-sources').replaceChildren(...state.data.external_sources.map(s=>append(node('article',null,'external-card'),node('h3',s.name),node('p',s.reason),safeLink('Visit source',s.url),safeLink('API documentation',s.docs))));
   }
+  const evidenceLabels={replies_observed:'Replies observed',partial_replies:'Mixed / partial evidence',repeated_no_reply:'Suspected path disruption',no_reply:'No reply in latest sample',missing:'Missing evidence',stale:'Stale evidence',detected:'Suspected disruption',ended:'Detection ended'};
+  function evidenceSignal(source,row) {
+    if(stale(source))return 'stale';
+    if(source.adapter==='atlas'&&!['missing','stale'].includes(row.signal)) {
+      const age=Date.now()-Date.parse(row.observed_at);
+      if(!Number.isFinite(age)||age< -120000)return 'missing';
+      if(age>source.details.evidence_max_age_minutes*60000)return 'stale';
+    }
+    return row.signal;
+  }
+  function evidenceBadge(signal) {return badge(evidenceLabels[signal]||signal,['detected','repeated_no_reply'].includes(signal)?'major':['missing','stale'].includes(signal)?'stale':'unknown');}
+  function countryName(code) {
+    if(!code)return 'Country not provided';
+    try{return new Intl.DisplayNames(undefined,{type:'region'}).of(code);}catch{return code;}
+  }
+  function evidenceTable(headers) {
+    const table=node('table',null,'evidence-table'),head=node('tr'),body=node('tbody');
+    headers.forEach(label=>{const th=node('th',label);th.scope='col';head.append(th);});
+    append(table,append(node('thead'),head),body);
+    return {table,body};
+  }
+  function renderConnectivity() {
+    const sources=state.data.connectivity_sources||[];
+    const openIds=new Set([...$('connectivity-sources').querySelectorAll('details[open]')].map(n=>n.id));
+    $('connectivity-count').textContent=`${sources.filter(s=>!stale(s)).length} / ${sources.length} feeds fresh`;
+    const cards=sources.map(source=>{
+      const available=!stale(source),status=source.availability==='unavailable'?'Unavailable':available?'Feed collected':'Stale collection';
+      const card=node('article',null,'panel evidence-card');card.id=`evidence-${source.id}`;
+      append(card,append(node('div',null,'evidence-heading'),node('h3',source.name),badge(status,available?'unknown':'stale')),node('p',source.scope,'panel-note'),append(node('p','Last successful collection: ','evidence-time'),timestamp(source.last_success_at)));
+      if(source.error)card.append(node('p',source.error,'error-text'));
+      source.warnings.forEach(w=>card.append(node('p',w,'error-text')));
+      if(!source.last_success_at)card.append(node('p','Awaiting first successful collection. No connectivity assessment is available.','empty-evidence'));
+      else if(source.adapter==='atlas') {
+        const rows=source.observations,signals=rows.map(row=>evidenceSignal(source,row)),count=signal=>signals.filter(s=>s===signal).length;
+        const metrics=node('div',null,'evidence-metrics');
+        [[count('replies_observed'),'Replies observed'],[count('repeated_no_reply'),'Suspected paths'],[count('partial_replies'),'Mixed evidence'],[count('missing')+count('stale'),'Missing / stale']].forEach(([value,label])=>metrics.append(append(node('div'),node('strong',value),node('span',label))));
+        card.append(metrics,node('p','Suspected paths require three fresh no-reply samples to both targets. ICMP responses do not test DNS service health. Missing samples are not packet loss.','panel-note'));
+        const details=node('details',null,'evidence-details');details.id=`evidence-details-${source.id}`;details.open=openIds.has(details.id);
+        const summary=node('summary',`Inspect ${rows.length} public probe observations`);summary.id=`evidence-toggle-${source.id}`;details.append(summary);
+        const {table,body}=evidenceTable(['Public probe','Observation','Target samples','Observed at']);
+        rows.forEach(row=>{
+          const tr=node('tr'),signal=evidenceSignal(source,row),identity=node('td');
+          append(identity,safeLink(`${countryName(row.country_code)} · #${row.probe_id}`,row.url),node('small',row.asn?`AS${row.asn}`:'ASN not provided'));
+          const targets=node('td');
+          row.targets.forEach(t=>{
+            const targetSignal=evidenceSignal(source,t),sample=t.received===null||t.sent===null?'No valid sample':`${t.received}/${t.sent} replies${t.avg_rtt_ms!==null?` · ${t.avg_rtt_ms} ms`:''}`;
+            const targetLabel=targetSignal==='repeated_no_reply'?'Repeated no replies':evidenceLabels[targetSignal];
+            targets.append(append(node('div',null,'target-sample'),safeLink(t.target,t.url),node('span',`${sample} · ${targetLabel} · ${t.samples} recent sample${t.samples===1?'':'s'}`)));
+          });
+          if(!row.targets.length)targets.append(node('span','Public probe metadata or measurements unavailable.'));
+          body.append(append(tr,identity,append(node('td'),evidenceBadge(signal)),targets,append(node('td'),timestamp(row.observed_at))));
+        });
+        const scroll=append(node('div',null,'evidence-scroll'),table);scroll.tabIndex=0;scroll.setAttribute('role','region');scroll.setAttribute('aria-label','Public probe measurements, scroll to see all probes and columns');details.append(node('p','Scroll to see all probes and target columns.','panel-note'),scroll);card.append(details);
+      } else {
+        const rows=source.observations;
+        if(!rows.length)card.append(node('p',available?'No detections returned in the sampled window. This does not establish internet availability.':'Last collected window contained no detections. Current connectivity is unknown.','empty-evidence'));
+        else {
+          card.append(node('p',`${rows.length} detector events in the sampled window. Scores are detector values, not severity or percentages.`,'panel-note'));
+          const details=node('details',null,'evidence-details');details.id=`evidence-details-${source.id}`;details.open=openIds.has(details.id);
+          const summary=node('summary','Inspect country detections');summary.id=`evidence-toggle-${source.id}`;details.append(summary);
+          const list=node('div',null,'detection-list');
+          rows.forEach(row=>{
+            const item=append(node('article'),safeLink(row.name,row.url),evidenceBadge(evidenceSignal(source,row)),node('p',`${row.datasource} · ${row.method} · score ${row.score}`));
+            append(item,append(node('p','Start: '),timestamp(row.started_at)),append(node('p',row.ended_at?'End: ':'End not detected · collected: '),timestamp(row.ended_at||row.observed_at)));list.append(item);
+          });
+          details.append(list);card.append(details);
+        }
+      }
+      card.append(append(node('div',null,'evidence-footer'),node('small',source.attribution),safeLink('Source',source.url),safeLink('Documentation',source.docs)));
+      return card;
+    });
+    $('connectivity-sources').replaceChildren(...(cards.length?cards:[node('p','Independent evidence is awaiting its first scan.','empty-state')]));
+  }
+  function freshnessKey() {
+    return state.data.providers.map(providerState).concat((state.data.connectivity_sources||[]).flatMap(s=>[stale(s),...s.observations.flatMap(r=>[evidenceSignal(s,r),...(r.targets||[]).map(t=>evidenceSignal(s,t))])])).join('|');
+  }
   function render() {
     if(!state.data)return;
     const focused=document.activeElement?.id;
-    updateControls();renderSummary();renderTrends();renderTimeline();renderProviders();renderContinuity();
-    state.freshnessKey=state.data.providers.map(p=>providerState(p)).join('|');
+    updateControls();renderSummary();renderTrends();renderTimeline();renderProviders();renderContinuity();renderConnectivity();
+    state.freshnessKey=freshnessKey();
     if(focused&&document.activeElement===document.body)$(focused)?.focus({preventScroll:true});
   }
   function validate(data) {
@@ -340,6 +417,9 @@
     const ids=new Set(data.providers.map(p=>p.id));
     if(data.providers.some(p=>!Array.isArray(p.components)||!Array.isArray(p.warnings)))throw new Error('Provider schema is invalid');
     if(data.incidents.some(i=>!ids.has(i.provider_id)||!Array.isArray(i.services)||!Array.isArray(i.regions)||!(i.severity in rank)))throw new Error('Incident schema is invalid');
+    if(data.connectivity_sources!==undefined) {
+      if(!Array.isArray(data.connectivity_sources)||data.connectivity_sources.some(s=>!s||!['atlas','ioda'].includes(s.adapter)||!['available','stale','unavailable'].includes(s.availability)||!Array.isArray(s.observations)||!Array.isArray(s.warnings)||!s.details||s.observations.some(r=>!r||!(r.signal in evidenceLabels)||(s.adapter==='atlas'&&(!Array.isArray(r.targets)||!Number.isFinite(s.details.evidence_max_age_minutes)||r.targets.some(t=>!t||!(t.signal in evidenceLabels)))))))throw new Error('Connectivity schema is invalid');
+    }
     return data;
   }
   async function refresh() {
@@ -395,6 +475,6 @@
   setInterval(()=>{if(!document.hidden)refresh();},60000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){render();refresh();}});
   // Age the current snapshot even if a provider scan or browser request stalls.
-  setInterval(()=>{if(state.data){const key=state.data.providers.map(p=>providerState(p)).join('|');if(key!==state.freshnessKey)render();else renderSummary();}},15000);
+  setInterval(()=>{if(state.data){if(freshnessKey()!==state.freshnessKey)render();else renderSummary();}},15000);
   refresh();
 })();

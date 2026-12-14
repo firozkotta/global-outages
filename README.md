@@ -20,6 +20,8 @@ package installation or provider credentials required.
   status. Source availability is separate from service health.
 - 24-hour, 7-day and 30-day incident charts with an accessible data table.
 - Latest scan attempt, last successful scan, coverage and next expected scan.
+- Independent connectivity section with public RIPE Atlas observations and a
+  separate IODA collection state. Measurements never inflate provider counts.
 
 ### Investigation tools
 
@@ -43,8 +45,8 @@ package installation or provider credentials required.
   recorded scans. It is not an uptime percentage or a guarantee of four scans per
   hour. Hours before collection began are marked separately.
 
-**This aggregates provider publications; it is not a distributed availability
-probe.** Failed requests, malformed responses and stale snapshots never count as
+**Provider health comes from provider publications. Independent measurements
+have their own limited scope.** Failed requests, malformed responses and stale snapshots never count as
 operational. “No incidents reported” from a limited feed is not a healthy-service
 guarantee. Confirmed means published by the provider, not independently measured.
 
@@ -52,7 +54,7 @@ guarantee. Confirmed means published by the provider, not independently measured
 
 Configuration: [`config/providers.json`](config/providers.json). Endpoints were
 checked with real HTTP requests and their schemas parsed on **2026-12-14**.
-All 17 providers are configured; 16 returned usable data locally. Okta's documented
+All 21 providers are configured; 20 returned usable data locally. Okta's documented
 RSS host failed DNS resolution locally and remains explicitly unavailable until a
 scan succeeds. The deployed snapshot reports the latest result from its runner.
 
@@ -75,6 +77,10 @@ scan succeeds. The deployed snapshot reports the latest result from its runner.
 | Docker | [summary.json](https://www.dockerstatus.com/api/v2/summary.json) | Public services; incident endpoint required when summary omits incidents |
 | Snowflake | [summary.json](https://status.snowflake.com/api/v2/summary.json) | Public services and regional components |
 | Fastly | [rss](https://www.fastlystatus.com/rss/) | Public StatusCast updates; private security/account updates excluded |
+| Google Workspace | [incidents.json](https://www.google.com/appsstatus/dashboard/incidents.json) | Public Gmail, Drive, Meet, Calendar and other Workspace products; [documented JSON schema](https://www.google.com/appsstatus/dashboard/incidents.schema.json) |
+| Anthropic · Claude | [summary.json](https://status.claude.com/api/v2/summary.json) | Public Claude services; [API documentation](https://status.claude.com/api) |
+| Stripe | [summary.json](https://www.stripestatus.com/api/v2/summary.json) | Public payments services and scheduled maintenance; [API documentation](https://www.stripestatus.com/api) |
+| DigitalOcean | [summary.json](https://status.digitalocean.com/api/v2/summary.json) | Cloud services and regional components; [API documentation](https://status.digitalocean.com/api) |
 
 Statuspage-compatible adapters also fetch `/api/v2/incidents.json?page=N`, with a
 configurable maximum of four pages. Duplicates are merged by provider incident ID
@@ -85,6 +91,63 @@ summary omits incidents, the incident endpoint is mandatory.
 Datadog's former Statuspage JSON endpoint returned HTTP 403; the implementation
 uses its current [documented public RSS](https://docs.datadoghq.com/incident_response/status_pages/subscriptions/).
 Okta's `/rss` route requires authentication and is not used as a workaround.
+
+### Independent connectivity evidence
+
+[`scripts/connectivity.py`](scripts/connectivity.py) collects these sources using
+the same bounded request policy and worker pool. Configuration is under
+`connectivity_sources`, separate from `providers`. Each feed has its own collection
+state, last success, errors, attribution and original links. Provider summary cards,
+filters, charts, exports and scan coverage remain scoped to provider publications.
+
+**RIPE Atlas — integrated and verified with real public results.** Reads existing
+[public probes](https://atlas.ripe.net/api/v2/probes/) and
+[latest measurement results](https://atlas.ripe.net/docs/apis/rest-api-manual/measurements/results-and-latest/).
+No account, API key, new measurement or probe administration is involved. Three
+recent results per probe are read for two existing IPv4 ICMP ping measurements:
+[1001 / K-root](https://atlas.ripe.net/measurements/1001/) and
+[1009 / A-root](https://atlas.ripe.net/measurements/1009/). This tests sampled paths
+to those targets, not DNS queries, general internet access or application uptime.
+
+The fixed panel consists of three public probes on different reported IPv4 ASNs
+in each of six countries, selected on 2026-12-14:
+
+| Country | Probe IDs |
+|---|---|
+| United States | 28, 32, 202 |
+| Brazil | 6349, 6410, 6602 |
+| Germany | 555, 706, 882 |
+| South Africa | 3454, 6569, 6779 |
+| India | 385, 2501, 6953 |
+| Australia | 203, 1000, 1002 |
+
+Probe IDs stay fixed across scans; disconnected probes are not silently replaced
+with connected ones. Country/ASN metadata is refreshed, and probes that cease to
+be public are treated as missing. Raw source addresses are not published. Evidence
+expires after **20 minutes**, even when its API request succeeds. Repeated no-reply
+observations require three distinct fresh samples spanning at least four minutes
+at **both** targets. They are labeled **suspected path disruptions**, never country
+outages. Single-target loss, mixed replies, missing samples and stale evidence are
+shown separately. ICMP filtering, a probe's local network or an individual target
+can affect results. This small panel is not representative global coverage.
+
+**IODA — collector configured; not yet verified with a successful live payload.**
+The [public API](https://api.ioda.inetintel.cc.gatech.edu/v2/) timed out during local
+verification. The dashboard explicitly shows **Unavailable** until a collection
+succeeds. The parser follows the official
+[API implementation](https://github.com/InetIntel/ioda-api) and is covered by schema
+and failure tests. Each scan requests `/v2/outages/events` with `format=ioda`,
+`entityType=country`, Unix `from`/`until` timestamps for the last 24 hours, and at
+most two pages of 50 events. Limits or repeated pages produce coverage warnings.
+Detector events remain **suspected**, with raw detector scores, original links and
+source-supplied start/end times. Missing times are not invented; an empty result
+does not establish connectivity. No geographic outage is inferred from a failed API.
+
+`data/status.json` includes `connectivity_sources` and `connectivity_history`.
+The latter retains 30 days of per-scan collection and observation counts, separate
+from incident history. These counts are available in JSON; the incident chart
+does not chart measurements. Failed collections retain the last successful evidence
+as stale, with attention/missing counts left unknown in the new history sample.
 
 ### Additional sources investigated — not integrated
 
@@ -228,6 +291,7 @@ separately from partial success.
 - Microsoft 365/Azure public feeds omit tenant-specific health. AWS account events,
   Datadog sites other than US1, Fastly private updates and customer-managed
   Jira/Confluence are outside this configuration.
-- No crowdsourced feed is connected; suspected outages are not invented. This
-  does not provide comprehensive worldwide ISP/country outage detection. Additional
-  intelligence services are linked with explicit access requirements.
+- No crowdsourced feed is connected. Independent detector/path observations are
+  unconfirmed and excluded from provider outage counts. This does not provide
+  comprehensive worldwide ISP/country outage detection. Additional intelligence
+  services are linked with explicit access requirements.

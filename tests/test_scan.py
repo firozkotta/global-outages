@@ -230,6 +230,17 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(item["regions"],["London (europe-west2)"])
         self.assertEqual(item["severity"],"major")
 
+    def test_workspace_explicit_lifecycle_without_end(self):
+        provider = next(p for p in SETTINGS['providers'] if p['id']=='google-workspace')
+        for status, active in [('SERVICE_DISRUPTION',True), ('SERVICE_OUTAGE',True), ('AVAILABLE',False)]:
+            row = {'id':'workspace-1','begin':'2026-12-14T12:00:00Z','most_recent_update':{'status':status,'text':'Update'},'external_desc':'Workspace incident','affected_products':[{'title':'Gmail'}],'uri':'incidents/workspace-1'}
+            item = scan.collect_google(provider, json.dumps([row]))[0][0]
+            self.assertEqual(item['active'], active)
+            self.assertIsNone(item['ended_at'])
+            self.assertEqual(item['services'], ['Gmail'])
+            self.assertEqual(item['url'], 'https://www.google.com/appsstatus/dashboard/incidents/workspace-1')
+            self.assertEqual(item['provider_id'], 'google-workspace')
+
 
 class HistoryTests(unittest.TestCase):
     def test_suspected_reports_do_not_inflate_confirmed_summary(self):
@@ -289,7 +300,8 @@ class HistoryTests(unittest.TestCase):
 
     def test_registry_has_every_requested_provider(self):
         scan.validate_config(SETTINGS)
-        self.assertEqual(len(SETTINGS["providers"]),17)
+        self.assertEqual(len(SETTINGS["providers"]),21)
+        self.assertTrue({'google-workspace','claude','stripe','digitalocean'} <= {p['id'] for p in SETTINGS['providers']})
         self.assertEqual(len(SETTINGS["external_sources"]),5)
 
 

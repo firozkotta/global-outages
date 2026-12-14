@@ -48,6 +48,10 @@ jobs:
               out.write('| Provider | Source | Service |\n|---|---|---|\n')
               for p in s['providers']:
                   out.write(f"| {p['name']} | {p['availability']} | {p['health']} |\n")
+              out.write('\nIndependent connectivity evidence (excluded from provider counts):\n\n')
+              out.write('| Source | Collection | Observations |\n|---|---|---|\n')
+              for source in s.get('connectivity_sources', []):
+                  out.write(f"| {source['name']} | {source['availability']} | {len(source['observations'])} |\n")
           PY
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:

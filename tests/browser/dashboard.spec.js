@@ -6,7 +6,7 @@ const collected=JSON.parse(fs.readFileSync(path.join(__dirname,'../../data/statu
 test('real collected data, filters, trends, timezone and responsive layout',async({page})=>{
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto('./');
-  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(17);
+  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(collected.providers.length);
   await expect(page.locator('#summary .metric')).toHaveCount(5);
   await expect(page.locator('#timeline .incident-card').first()).toBeVisible();
   await expect(page.locator('#load-error')).toBeHidden();
@@ -17,7 +17,7 @@ test('real collected data, filters, trends, timezone and responsive layout',asyn
   for(const name of await page.locator('#timeline .provider-name').allTextContents())expect(name).toBe('HCP Terraform');
   await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(1);
   await page.click('#clear-filters');
-  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(17);
+  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(collected.providers.length);
   await page.fill('#search','a-nonexistent-provider-989234');
   await expect(page.locator('#timeline')).toContainText('No matching records');
   await page.click('#clear-filters');
@@ -38,12 +38,12 @@ test('real collected data, filters, trends, timezone and responsive layout',asyn
 
 test('failed refresh preserves data and removes operational classification',async({page})=>{
   await page.goto('./');
-  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(17);
+  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(collected.providers.length);
   await page.route('**/data/status.json*',route=>route.abort());
   await page.click('#refresh');
   await expect(page.locator('#load-error')).toBeVisible();
   await expect(page.locator('.metric.operational .metric-value')).toHaveText('00');
-  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(17);
+  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(collected.providers.length);
   await expect(page.locator('#provider-matrix .provider-status.operational')).toHaveCount(0);
 });
 
@@ -77,7 +77,7 @@ test('automatic refresh occurs after 60 seconds',async({page})=>{
   let requests=0;
   await page.route('**/data/status.json*',route=>{requests++;return route.fulfill({json:collected});});
   await page.goto('./');
-  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(17);
+  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(collected.providers.length);
   expect(requests).toBe(1);
   await page.clock.fastForward(61000);
   await expect.poll(()=>requests).toBe(2);
@@ -107,7 +107,7 @@ test('watchlist persists, scopes providers and supports an empty state',async({p
   await expect(page.locator('#timeline')).toContainText('Your watchlist is empty');
   await expect(page.locator('#export-view')).toBeDisabled();
   await page.click('[data-scope="all"]');
-  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(17);
+  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(collected.providers.length);
   await page.goto('./');
   await expect(page.locator('#watch-github')).toHaveAttribute('aria-pressed','false');
 });
@@ -207,6 +207,7 @@ test('scan continuity distinguishes observed coverage, gaps and pre-collection t
   await expect(page.locator('#scan-history .scan-hour')).toHaveCount(24);
   await expect(page.locator('#scan-history .complete')).toHaveCount(1);
   await expect(page.locator('#scan-history .partial')).toHaveCount(1);
+  await expect(page.locator('#scan-history .partial')).toHaveAttribute('aria-label', /16\/17/);
   await expect(page.locator('#scan-history .gap')).toHaveCount(1);
   await expect(page.locator('#scan-history .unobserved')).toHaveCount(21);
   await expect(page.locator('#scan-history-note')).toContainText('1 completed hour without a scan');
@@ -262,4 +263,108 @@ test('every summary tile opens its matching section with clear selection and key
   await page.keyboard.press('Enter');
   await expect(page.locator('#filter-severity')).toHaveValue('major');
   await expect(page.locator('#incidents-title')).toBeFocused();
+});
+
+function freshEvidence() {
+  const snapshot=freshSnapshot();
+  const source=snapshot.connectivity_sources.find(s=>s.adapter==='atlas');
+  source.last_success_at=snapshot.generated_at;source.availability='available';source.error=null;
+  source.observations.forEach(row=>{
+    row.observed_at=snapshot.generated_at;row.signal='replies_observed';
+    row.targets.forEach(t=>{t.observed_at=snapshot.generated_at;t.signal='replies_observed';t.sent=3;t.received=3;});
+  });
+  return snapshot;
+}
+
+test('new providers and real connectivity observations are inspectable on all screen sizes',async({page})=>{
+  await page.goto('./');
+  for(const id of ['google-workspace','claude','stripe','digitalocean'])await expect(page.locator(`#provider-${id}`)).toHaveCount(1);
+  await expect(page.locator('#connectivity-sources .evidence-card')).toHaveCount(2);
+  await page.click('#evidence-toggle-ripe-atlas');
+  await expect(page.locator('#evidence-ripe-atlas tbody tr')).toHaveCount(18);
+  await expect(page.locator('#evidence-ripe-atlas tbody')).toContainText('K-root');
+  await expect(page.locator('#evidence-ripe-atlas tbody')).toContainText('A-root');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await page.locator('#connectivity').screenshot({path:test.info().outputPath('connectivity.png')});
+  await page.selectOption('#timezone','utc');
+  await expect(page.locator('#evidence-details-ripe-atlas')).toHaveAttribute('open','');
+  await expect(page.locator('#evidence-ripe-atlas .evidence-time')).toContainText('UTC');
+});
+
+test('measurement evidence remains outside provider counts and incident filters',async({page})=>{
+  const snapshot=freshEvidence(),source=snapshot.connectivity_sources[0];
+  source.observations[0].signal='repeated_no_reply';
+  const expected=snapshot.incidents.filter(i=>i.active&&i.kind==='incident'&&i.status!=='unknown'&&i.confidence==='confirmed'&&i.severity==='critical'&&snapshot.providers.find(p=>p.id===i.provider_id).availability==='available').length;
+  await page.route('**/data/status.json*',route=>route.fulfill({json:snapshot}));
+  await page.goto('./');
+  await expect(page.locator('#metric-critical .metric-value')).toHaveText(String(expected).padStart(2,'0'));
+  await expect(page.locator('#coverage-count')).toContainText(`/ ${snapshot.providers.length}`);
+  await expect(page.locator('#evidence-ripe-atlas .evidence-metrics')).toContainText('Suspected paths');
+  await page.selectOption('#filter-provider','stripe');
+  await expect(page.locator('#connectivity-sources .evidence-card')).toHaveCount(2);
+  await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(1);
+  await page.click('#metric-critical');
+  await expect(page.locator('#timeline .incident-card')).toHaveCount(expected);
+});
+
+test('measurement freshness expires while its source feed remains freshly collected',async({page})=>{
+  const snapshot=freshEvidence(),source=snapshot.connectivity_sources[0],now=Date.now();
+  source.observations.forEach(row=>{row.observed_at=new Date(now-20*60000+5000).toISOString();row.targets.forEach(t=>t.observed_at=row.observed_at);});
+  await page.clock.install({time:new Date(now)});
+  await page.route('**/data/status.json*',route=>route.fulfill({json:snapshot}));
+  await page.goto('./');
+  await expect(page.locator('#evidence-ripe-atlas .evidence-metrics strong').first()).toHaveText('18');
+  await page.click('#evidence-toggle-ripe-atlas');
+  await page.clock.fastForward(16000);
+  await expect(page.locator('#evidence-ripe-atlas .evidence-metrics strong').first()).toHaveText('0');
+  await expect(page.locator('#evidence-ripe-atlas .evidence-metrics strong').last()).toHaveText('18');
+  await expect(page.locator('#evidence-ripe-atlas .evidence-heading')).toContainText('Feed collected');
+  await expect(page.locator('#evidence-ripe-atlas tbody')).toContainText('Stale evidence');
+  await expect(page.locator('#evidence-details-ripe-atlas')).toHaveAttribute('open','');
+});
+
+test('failed browser refresh preserves measurements as stale and never operational',async({page})=>{
+  const snapshot=freshEvidence();
+  await page.route('**/data/status.json*',route=>route.fulfill({json:snapshot}));
+  await page.goto('./');
+  await expect(page.locator('#evidence-ripe-atlas .evidence-metrics strong').first()).toHaveText('18');
+  await page.route('**/data/status.json*',route=>route.abort());
+  await page.click('#refresh');
+  await expect(page.locator('#evidence-ripe-atlas')).toContainText('Stale collection');
+  await expect(page.locator('#evidence-ripe-atlas .evidence-metrics strong').first()).toHaveText('0');
+  await expect(page.locator('#connectivity-sources .operational')).toHaveCount(0);
+});
+
+test('IODA empty, failed and suspected detections never imply provider health',async({page})=>{
+  const snapshot=freshEvidence(),source=snapshot.connectivity_sources.find(s=>s.adapter==='ioda');
+  source.availability='available';source.last_success_at=snapshot.generated_at;source.error=null;source.observations=[];
+  await page.route('**/data/status.json*',route=>route.fulfill({json:snapshot}));
+  await page.goto('./');
+  await expect(page.locator('#evidence-ioda')).toContainText('does not establish internet availability');
+  source.observations=[{id:'ioda:test',name:'<img src=x onerror="window.outageXss=1">',country_code:'US',signal:'detected',confidence:'suspected',started_at:null,ended_at:null,observed_at:snapshot.generated_at,datasource:'bgp',method:'median',score:5,url:'javascript:window.outageXss=2'}];
+  await page.click('#refresh');
+  await page.click('#evidence-toggle-ioda');
+  await expect(page.locator('#evidence-ioda')).toContainText('Suspected disruption');
+  await expect(page.locator('#evidence-ioda')).toContainText('Start: Not provided');
+  await expect(page.locator('#evidence-ioda img, #evidence-ioda a[href^="javascript:"]')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.outageXss)).toBeUndefined();
+  source.availability='stale';source.error='Source request timed out';
+  await page.click('#refresh');
+  await expect(page.locator('#evidence-ioda .detection-list')).toContainText('Stale evidence');
+  await expect(page.locator('#evidence-ioda .detection-list')).not.toContainText('Suspected disruption');
+  source.availability='unavailable';source.last_success_at=null;source.observations=[];
+  await page.click('#refresh');
+  await expect(page.locator('#evidence-ioda')).toContainText('Awaiting first successful collection');
+});
+
+test('malformed evidence is rejected and old snapshots without evidence remain usable',async({page})=>{
+  const snapshot=freshEvidence();
+  delete snapshot.connectivity_sources;
+  await page.route('**/data/status.json*',route=>route.fulfill({json:snapshot}));
+  await page.goto('./');
+  await expect(page.locator('#connectivity-sources')).toContainText('awaiting its first scan');
+  snapshot.connectivity_sources=[{adapter:'atlas',availability:'available',observations:[{signal:'replies_observed',targets:'bad'}],warnings:[],details:{evidence_max_age_minutes:20}}];
+  await page.click('#refresh');
+  await expect(page.locator('#load-error')).toBeVisible();
+  await expect(page.locator('#metric-operational .metric-value')).toHaveText('00');
 });
