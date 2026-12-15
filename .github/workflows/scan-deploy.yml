@@ -34,6 +34,7 @@ jobs:
       - name: Collect official public feeds
         env:
           CLOUDFLARE_RADAR_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
         run: python3 scripts/scan.py
       - name: Validate and stage static website
         run: python3 scripts/build.py
@@ -54,6 +55,9 @@ jobs:
               out.write('| Source | Collection | Observations |\n|---|---|---|\n')
               for source in s.get('connectivity_sources', []):
                   out.write(f"| {source['name']} | {source['availability']} | {len(source['observations'])} |\n")
+              out.write('\nSecurity intelligence (excluded from outage counts):\n\n')
+              for source in s.get('security_sources', []):
+                  out.write(f"- {source['name']}: {source['availability']}; {len(source['records'])} CVEs; last success {source['last_success_at']}.\n")
           PY
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:

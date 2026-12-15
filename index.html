@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="assets/style.css">
   <link rel="stylesheet" href="assets/operations.css">
   <link rel="stylesheet" href="assets/connectivity.css">
+  <link rel="stylesheet" href="assets/security.css">
   <script src="assets/app.js" defer></script>
 </head>
 <body>
@@ -23,6 +24,7 @@
       <a class="nav-link" href="#incidents"><span aria-hidden="true">≋</span> Incidents <span id="nav-count" class="count">—</span></a>
       <a class="nav-link" href="#providers"><span aria-hidden="true">▤</span> Providers</a>
       <a class="nav-link" href="#connectivity"><span aria-hidden="true">⌁</span> Connectivity</a>
+      <a class="nav-link" href="#security"><span aria-hidden="true">◇</span> Security</a>
       <a class="nav-link" href="#sources"><span aria-hidden="true">⌁</span> Data sources</a>
     </nav>
     <div class="sidebar-bottom"><span class="eyebrow">PUBLIC INTELLIGENCE</span><p>Official signals.<br>One shared view.</p><a href="https://github.com/firozkotta/global-outages" target="_blank" rel="noopener noreferrer">View repository</a><span class="version">COMMAND CENTER / V1.0</span></div>
@@ -59,6 +61,21 @@
         <div class="section-heading"><div><p class="eyebrow">INDEPENDENT MEASUREMENTS</p><h2 id="connectivity-title">Internet connectivity evidence</h2></div><span id="connectivity-count" class="muted">Awaiting collection</span></div>
         <p class="subtitle">Public network observations and Cloudflare Radar outage reports. Separate from provider-confirmed incidents, summary counts and timeline filters.</p>
         <div id="connectivity-sources" class="connectivity-grid"><p class="empty-state">Waiting for the collected evidence snapshot…</p></div>
+      </section>
+      <section id="security" aria-labelledby="security-title">
+        <div class="section-heading"><div><p class="eyebrow">VULNERABILITY INTELLIGENCE</p><h2 id="security-title">Security intelligence</h2></div><span id="security-status" class="badge unknown">Awaiting collection</span></div>
+        <p class="subtitle">NIST NVD · recently updated critical CVEs and known-exploited entries. Vulnerability reports are separate from outages and do not establish exposure in your environment.</p>
+        <div class="panel security-panel">
+          <div id="security-health" role="status"></div>
+          <div id="security-metrics" class="evidence-metrics"></div>
+          <div class="radar-controls"><label for="security-search">Find CVEs and products<input id="security-search" type="search" placeholder="CVE ID, vendor, product or description…"></label><label for="security-filter">Show<select id="security-filter"><option value="all">All collected CVEs</option><option value="kev">Known exploited · via NVD</option><option value="critical">Critical assessment reported</option><option value="unrated">No CVSS assessment</option></select></label></div>
+          <p id="security-results" class="muted" aria-live="polite"></p>
+          <div id="security-records" class="security-records"></div>
+          <button id="security-more" class="button show-more" hidden>Show more CVEs</button>
+          <p class="panel-note">Source window: modified within 30 days. Collection target: every 2 hours; stale after 3 hours. Source filtering and incomplete enrichment can limit coverage. No result is a guarantee of security. KEV means known exploitation somewhere, not proof your systems were compromised.</p>
+          <p class="panel-note">Security notifications cover newly observed, newly added KEV entries after the initial baseline. Critical-only findings stay in this view. The source's remediation dates are not automatically your organization's deadlines.</p>
+          <p class="panel-note">This product uses data from the NVD API but is not endorsed or certified by the NVD. <a href="https://nvd.nist.gov/developers/vulnerabilities" target="_blank" rel="noopener noreferrer">NVD API documentation</a></p>
+        </div>
       </section>
       <section id="sources" aria-labelledby="sources-title"><div class="section-heading"><div><p class="eyebrow">TRANSPARENT BY DESIGN</p><h2 id="sources-title">Extended intelligence sources</h2></div><span id="external-source-count" class="badge unknown">Checking integrations</span></div><p class="subtitle">Collection status and access requirements for additional outage intelligence. Integrated feeds appear in Internet connectivity evidence.</p><div id="external-sources" class="external-grid"></div><details class="methodology"><summary>How to interpret this dashboard</summary><div><p><strong>Confirmed</strong> means an incident published by the provider, not independently measured downtime. <strong>Suspected</strong> labels independent detector or repeated path observations in the connectivity section. These are not confirmed provider outages or evidence that an entire country is offline; no crowdsourced feed is connected.</p><p><strong>Radar-reported</strong> identifies Cloudflare outage intelligence, separate from provider confirmations. Missing end times do not independently establish current impact. Other annotations and maintenance are not outage alerts. Retained records absent from a later collection become stale; absence never proves recovery.</p><p><strong>Unverified</strong> means the feed does not provide a reliable current lifecycle. <strong>Unrated</strong> means no supported severity was published. Maintenance and advisories are separate from outage counts.</p><p><strong>Stale</strong> means collection failed after an earlier success, or the last success is more than 45 minutes old. <strong>Unavailable</strong> means no successful payload exists. Retained incident details may no longer reflect current conditions. RIPE Atlas samples expire after 20 minutes, independently of feed freshness.</p><p><strong>No incidents reported</strong> applies to limited incident feeds without an explicit operational signal. It is not equivalent to all services working. Histories are bounded by each provider's public feed and our 30-day retention window; ongoing incidents are retained until closed or withdrawn.</p><p>GitHub's scheduler is best effort and may delay or skip runs. The browser checks for a published snapshot every 60 seconds; refreshing the page does not trigger a provider scan.</p></div></details></section>
       <footer><span class="footer-brand">◎ GLOBAL OUTAGES</span><span>Official sources. Transparent coverage. No synthetic outage data.</span><a href="https://github.com/firozkotta/global-outages#readme" target="_blank" rel="noopener noreferrer">Documentation</a></footer>

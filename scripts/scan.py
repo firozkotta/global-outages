@@ -541,25 +541,29 @@ def main():
     settings = load_json(args.config, {})
     validate_config(settings)
     try:
-        from . import connectivity
+        from . import connectivity, nvd
     except ImportError:
-        import connectivity
+        import connectivity, nvd
     connectivity.validate_sources(settings.get("connectivity_sources", []))
+    if settings.get("nvd"): nvd.validate_config(settings["nvd"])
     previous = load_json(args.data_dir / "status.json", {})
     history = load_json(args.data_dir / "history.json", {})
     cached = {p["id"]: p for p in previous.get("providers", [])}
     evidence_cached = {s["id"]: s for s in previous.get("connectivity_sources", [])}
+    security_cached = {s["id"]: s for s in previous.get("security_sources", [])}
     now = datetime.now(UTC)
     with concurrent.futures.ThreadPoolExecutor(max_workers=settings["max_workers"]) as pool:
         provider_jobs = [pool.submit(collect_provider, p, settings, cached.get(p["id"]), now) for p in settings["providers"]]
         evidence_jobs = [pool.submit(connectivity.collect_source, s, settings, evidence_cached.get(s["id"]), now) for s in settings.get("connectivity_sources", [])]
+        security_job = pool.submit(nvd.collect, settings["nvd"], settings, security_cached.get("nvd"), now) if settings.get("nvd",{}).get("enabled") else None
         states = [job.result() for job in provider_jobs]
         evidence = [job.result() for job in evidence_jobs]
+        security = [security_job.result()] if security_job else []
     # Timestamp completion, not the start of a potentially slow scan.
     finished = datetime.now(UTC)
     evidence_history = connectivity.retain_history(history.get("connectivity_history", []), evidence, finished, settings["retention_days"])
     output, history = assemble(settings, states, previous, history, finished)
-    output.update(connectivity_sources=evidence, connectivity_history=evidence_history)
+    output.update(connectivity_sources=evidence, connectivity_history=evidence_history, security_sources=security)
     history["connectivity_history"] = evidence_history
     atomic_json(args.data_dir / "history.json", history)
     atomic_json(args.data_dir / "status.json", output)
@@ -567,6 +571,8 @@ def main():
         print(f"{state['id']:16} {state['availability']:12} {state['health']:22} {len(state['incidents']):3} active | {state['error'] or '; '.join(state['warnings']) or 'OK'}")
     for state in evidence:
         print(f"{state['id']:16} {state['availability']:12} independent evidence    {len(state['observations']):3} rows | {state['error'] or '; '.join(state['warnings']) or 'OK'}")
+    for state in security:
+        print(f"{state['id']:16} {state['availability']:12} security intelligence   {len(state['records']):3} CVEs | {state['error'] or 'OK'}")
     print(f"Scan {output['scan_status']}: {len(output['incidents'])} retained incidents; {output['generated_at']}")
     # Source failures are published as data. Code/config/storage failures still
     # exit nonzero, and therefore cannot replace a working Pages deployment.

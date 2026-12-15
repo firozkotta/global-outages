@@ -125,6 +125,50 @@ Datadog's former Statuspage JSON endpoint returned HTTP 403; the implementation
 uses its current [documented public RSS](https://docs.datadoghq.com/incident_response/status_pages/subscriptions/).
 Okta's `/rss` route requires authentication and is not used as a workaround.
 
+### NIST NVD security intelligence
+
+The **Security** view collects the [NVD CVE API](https://nvd.nist.gov/developers/vulnerabilities)
+using the repository Actions secret `NVD_API_KEY`. Only the collection step receives
+the key; it is sent in the `apiKey` HTTP header to the fixed NVD endpoint. Redirects
+are refused, errors are sanitized, and the browser only reads published JSON.
+The key is never written to a public snapshot, artifact or repository file.
+
+`config/providers.json` controls `nvd`: enabled, 120-minute collection interval,
+180-minute freshness threshold, a rolling 30-day modification window, 500 rows per
+page and at most four pages per query. Three queries collect CVSS v3 critical,
+CVSS v4 critical and `hasKev` matches. Requests are serialized with at least 6.1
+seconds between attempts, bounded retries and a 15-minute or server-directed
+cooldown after failure. The normal 15-minute outage scan reuses the NVD cache until
+its next collection is due. History is retained by NVD modification time, so old
+CVEs with recent updates can appear; this is not a list of newly discovered bugs.
+
+Each CVE includes source descriptions, publication/modification timestamps, all
+reported CVSS assessments, available product/CPE applicability, references and KEV
+annotations. The displayed CVSS prefers the newest version, then Primary, with
+NVD preferred within that rank; attribution and other scores remain visible.
+“Critical assessment” means at least one reported assessment is critical. Missing
+scores stay unknown. Filtering/enrichment can omit newly published or otherwise
+unmatched CVEs. These are global records, with **no asset inventory, installed
+version or tenant matching**, and never affect outage summaries or health status.
+
+Collection must complete all three queries. Invalid/incomplete pages, exhausted
+page limits, authorization errors and failed requests retain last-success data as
+stale. A failed source never becomes an empty successful feed. Rejected records
+are excluded, and cache reuse does not advance the last-success timestamp.
+
+`config/notifications.json` enables `nvd_kev_alerts`. The first fresh import seeds
+a persistent baseline without historical notifications. Later newly observed KEV
+entries added on or after the baseline date and within the 30-day notification
+window send one **SECURITY · KNOWN EXPLOITED**
+notification through the existing GitHub inbox. Date-only source fields cannot
+establish intra-day ordering. Old KEV entries that are merely reanalyzed and
+critical-only CVEs do not alert. No reminders or remediation/recovery claims are
+inferred from disappearance. NVD collection failures use the existing source-health
+alerts with NVD's own freshness threshold. KEV information is relayed by NVD;
+the direct CISA catalog, EPSS and news feeds are not integrated in this change.
+
+This product uses data from the NVD API but is not endorsed or certified by the NVD.
+
 ### Independent connectivity evidence
 
 [`scripts/connectivity.py`](scripts/connectivity.py) collects these sources using

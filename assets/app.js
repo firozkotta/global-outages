@@ -445,13 +445,62 @@
     });
     $('connectivity-sources').replaceChildren(...(cards.length?cards:[node('p','Independent evidence is awaiting its first scan.','empty-state')]));
   }
+  let securityLimit=20;
+  function securityStale(source) {
+    return !source || state.transportFailed || source.availability!=='available' || !Number.isFinite(Date.parse(source.last_success_at)) || Date.now()-Date.parse(source.last_success_at)>source.stale_after_minutes*60000;
+  }
+  function renderSecurity() {
+    const source=state.data.security_sources?.find(s=>s.id==='nvd');
+    const old=securityStale(source),records=source?.records||[];
+    $('security-status').textContent=!source?'Awaiting collection':source.availability==='unavailable'?'Unavailable':old?'Stale collection':'Collection available';
+    $('security-status').className=`badge ${old?'stale':'operational'}`;
+    const health=node('div');
+    if(source){
+      const times=node('div',null,'security-dates');
+      times.append(append(node('span','Last successful collection: '),timestamp(source.last_success_at)),append(node('span','Next expected collection: '),timestamp(source.next_check_at)));
+      health.append(times,node('p',source.scope,'panel-note'));
+      if(source.error)health.append(node('p',source.error,'error-text'));
+      source.warnings.forEach(w=>health.append(node('p',w,'error-text')));
+      if(old)health.append(node('p','Current vulnerability data is unverified. Retained records are last-known information.','error-text'));
+    }else health.append(node('p','NVD is awaiting its first collected snapshot. No security assessment is available.','panel-note'));
+    $('security-health').replaceChildren(health);
+    $('security-metrics').replaceChildren(...[[records.length,'CVEs in source window'],[records.filter(r=>r.known_exploited).length,'KEV listed · via NVD'],[records.filter(r=>r.critical_reported).length,'Critical assessment'],[records.filter(r=>!r.cvss).length,'No CVSS assessment']].map(([count,label])=>append(node('div'),node('strong',count),node('span',label))));
+    const query=$('security-search').value.trim().toLowerCase(),filter=$('security-filter').value;
+    const matching=records.filter(r=>(!query||[r.id,r.description,...r.products,...r.applicability].join(' ').toLowerCase().includes(query))&&(filter==='all'||filter==='kev'&&r.known_exploited||filter==='critical'&&r.critical_reported||filter==='unrated'&&!r.cvss));
+    const openIds=new Set([...$('security-records').querySelectorAll('details[open]')].map(n=>n.id));
+    const cards=matching.slice(0,securityLimit).map(r=>{
+      const card=node('article',null,`security-record${old?' stale':''}`);card.dataset.cve=r.id;
+      const badges=node('div',null,'security-badges');
+      if(r.known_exploited)badges.append(badge('Known exploited · via NVD','major'));
+      if(r.critical_reported)badges.append(badge('Critical assessment','critical'));
+      badges.append(badge(r.analysis_status));if(old)badges.append(badge('Stale · last known','stale'));
+      card.append(badges,append(node('h3'),safeLink(r.id,r.url)),node('p',r.description));
+      card.append(node('p',r.cvss?`CVSS ${r.cvss.version}: ${r.cvss.score} / 10 · ${r.cvss.severity} · ${r.cvss.source} (${r.cvss.type||'type unspecified'})`:'CVSS not supplied; severity unknown.','cvss-score'));
+      card.append(append(node('div',null,'security-dates'),append(node('span','Published: '),timestamp(r.published_at)),append(node('span','NVD modified: '),timestamp(r.modified_at))));
+      if(r.known_exploited){card.append(append(node('p','KEV added: '),timestamp(r.kev_added_at)));if(r.required_action)card.append(node('p',`Source remediation guidance: ${r.required_action}`));}
+      if(r.products.length)card.append(node('p',`Products reported: ${r.products.slice(0,4).join('; ')}${r.products.length>4?' …':''}`));
+      const details=node('details');details.id=`security-details-${r.id}`;details.open=openIds.has(details.id);details.append(node('summary','Assessments, applicability and references'));
+      const assessmentList=node('ul');r.assessments.forEach(a=>assessmentList.append(node('li',`CVSS ${a.version}: ${a.score} (${a.severity}) · ${a.source} · ${a.type} · ${a.vector}`)));details.append(assessmentList);
+      details.append(node('p','Displayed score prefers the newest CVSS version, then the Primary assessment. Scores and attribution are retained; they are not outage severity.'));
+      if(r.products.length)details.append(node('p',r.products.join('; ')));
+      if(r.applicability.length){const list=node('ul');r.applicability.forEach(c=>list.append(node('li',c)));details.append(node('p','Source applicability expressions; these do not establish an inventory match.'),list);}else details.append(node('p','Structured CPE applicability is not supplied.'));
+      if(r.kev_due_date)details.append(node('p',`Source action due date: ${r.kev_due_date}. Applicability depends on the source directive and your organization.`));
+      r.references.forEach((url,i)=>details.append(safeLink(`Reference ${i+1}`,url)));
+      card.append(details);return card;
+    });
+    $('security-records').replaceChildren(...(cards.length?cards:[node('p',source?.availability==='available'&&!old?'No matching CVEs in this collected scope. This does not establish absence of vulnerabilities.':'No matching records available. Current security coverage is unknown.','empty-state')]));
+    $('security-results').textContent=`${matching.length} matching CVEs · ${old?'last-known / unverified collection':'NVD-filtered collection'} · excluded from outage counts`;
+    $('security-more').hidden=matching.length<=securityLimit;
+  }
+  ['security-search','security-filter'].forEach(id=>$(id).addEventListener(id==='security-search'?'input':'change',()=>{securityLimit=20;renderSecurity();}));
+  $('security-more').addEventListener('click',()=>{securityLimit+=20;renderSecurity();});
   function freshnessKey() {
-    return state.data.providers.map(providerState).concat((state.data.connectivity_sources||[]).flatMap(s=>[stale(s),...s.observations.flatMap(r=>[evidenceSignal(s,r),...(r.targets||[]).map(t=>evidenceSignal(s,t))])])).join('|');
+    return state.data.providers.map(providerState).concat((state.data.connectivity_sources||[]).flatMap(s=>[stale(s),...s.observations.flatMap(r=>[evidenceSignal(s,r),...(r.targets||[]).map(t=>evidenceSignal(s,t))])]),(state.data.security_sources||[]).map(securityStale)).join('|');
   }
   function render() {
     if(!state.data)return;
     const focused=document.activeElement?.id;
-    updateControls();renderSummary();renderTrends();renderTimeline();renderProviders();renderContinuity();renderConnectivity();renderSources();
+    updateControls();renderSummary();renderTrends();renderTimeline();renderProviders();renderContinuity();renderConnectivity();renderSecurity();renderSources();
     state.freshnessKey=freshnessKey();
     if(focused&&document.activeElement===document.body)$(focused)?.focus({preventScroll:true});
   }
@@ -462,6 +511,17 @@
     if(data.incidents.some(i=>!ids.has(i.provider_id)||!Array.isArray(i.services)||!Array.isArray(i.regions)||!(i.severity in rank)))throw new Error('Incident schema is invalid');
     if(data.connectivity_sources!==undefined) {
       if(!Array.isArray(data.connectivity_sources)||data.connectivity_sources.some(s=>!s||!['atlas','ioda','radar'].includes(s.adapter)||!['available','stale','unavailable'].includes(s.availability)||!Array.isArray(s.observations)||!Array.isArray(s.warnings)||!s.details||s.observations.some(r=>!r||!(r.signal in evidenceLabels)||(s.adapter==='atlas'&&(!Array.isArray(r.targets)||!Number.isFinite(s.details.evidence_max_age_minutes)||r.targets.some(t=>!t||!(t.signal in evidenceLabels))))||(s.adapter==='radar'&&s.observations.some(r=>!['name','description','outage_type','cause'].every(k=>typeof r[k]==='string')||!['locations','asns','networks'].every(k=>Array.isArray(r[k])))))))throw new Error('Connectivity schema is invalid');
+    }
+    if(data.security_sources!==undefined){
+      const validScore=a=>a&&Number.isFinite(a.score)&&a.score>=0&&a.score<=10&&['version','severity','source','type','vector'].every(k=>typeof a[k]==='string');
+      const validRow=r=>r&&/^CVE-\d{4}-\d{4,19}$/.test(r.id)&&['description','analysis_status','severity','url','required_action','kev_due_date'].every(k=>typeof r[k]==='string')
+        &&typeof r.known_exploited==='boolean'&&typeof r.critical_reported==='boolean'
+        &&['products','applicability','references'].every(k=>Array.isArray(r[k])&&r[k].every(v=>typeof v==='string'))
+        &&Array.isArray(r.assessments)&&r.assessments.every(validScore)&&(r.cvss===null||validScore(r.cvss))
+        &&['published_at','modified_at'].every(k=>Number.isFinite(Date.parse(r[k])))&&(!r.known_exploited||Number.isFinite(Date.parse(r.kev_added_at)));
+      if(!Array.isArray(data.security_sources)||data.security_sources.some(s=>!s||s.id!=='nvd'||!['available','stale','unavailable'].includes(s.availability)
+        ||!Number.isFinite(s.stale_after_minutes)||s.stale_after_minutes<180||s.stale_after_minutes>2880||!Array.isArray(s.warnings)
+        ||!Array.isArray(s.records)||!s.records.every(validRow)||new Set(s.records.map(r=>r.id)).size!==s.records.length))throw new Error('Security schema is invalid');
     }
     return data;
   }

@@ -8,6 +8,7 @@
   "incident_severities": ["critical", "major", "unknown"],
   "provider_ids": [],
   "radar_outage_alerts": true,
+  "nvd_kev_alerts": true,
   "radar_outage_types": ["NATIONWIDE", "REGIONAL", "NETWORK", "PLATFORM"],
   "source_failure_scans": 2,
   "source_failure_minutes": 45,

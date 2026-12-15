@@ -9,6 +9,7 @@ import copy
 from datetime import timedelta
 import hashlib
 import json
+import re
 
 try:
     from .scan import clean, date, iso, safe_url
@@ -30,10 +31,14 @@ def validate_state(state):
             raise ValueError("Invalid notification ledger")
     if len({e["id"] for e in state["outbox"]}) != len(state["outbox"]):
         raise ValueError("Duplicate outbox event IDs")
+    if not isinstance(state.get("security_baselines",{}),dict) or any(not date(value) for value in state.get("security_baselines",{}).values()):
+        raise ValueError("Invalid security notification baseline")
     return state
 
 
 def validate_config(config):
+    if not isinstance(config.get("nvd_kev_alerts", False), bool):
+        raise ValueError("Invalid NVD alert policy")
     if not isinstance(config.get("enabled"), bool) or config.get("channel") not in {"unconfigured", "github"}:
         raise ValueError("Invalid notification channel")
     if config["enabled"] and config["channel"] == "unconfigured":
@@ -66,6 +71,14 @@ def validate_snapshot(snapshot, now):
     if not isinstance(snapshot.get("providers"), list) or not snapshot["providers"] or not isinstance(snapshot.get("incidents"), list):
         raise ValueError("Invalid published source or incident list")
     providers = snapshot["providers"]
+    security = snapshot.get("security_sources", [])
+    if not isinstance(security, list): raise ValueError("Invalid security source list")
+    for source in security:
+        if not isinstance(source, dict) or source.get("id") != "nvd" or not isinstance(source.get("name"),str) or source.get("availability") not in {"available","stale","unavailable"} or type(source.get("stale_after_minutes")) is not int or not 180 <= source["stale_after_minutes"] <= 2880 or not isinstance(source.get("records"),list):
+            raise ValueError("Invalid NVD source")
+        for row in source["records"]:
+            if not isinstance(row,dict) or not re.fullmatch(r"CVE-\d{4}-\d{4,19}",str(row.get("id",""))) or not isinstance(row.get("known_exploited"),bool) or not date(row.get("published_at")) or not date(row.get("modified_at")) or (row["known_exploited"] and not date(row.get("kev_added_at"))) or (row.get("cvss") is not None and not isinstance(row["cvss"],dict)):
+                raise ValueError("Invalid NVD vulnerability")
     connectivity = snapshot.get("connectivity_sources", [])
     if not isinstance(connectivity, list):
         raise ValueError("Invalid connectivity source list")
@@ -153,11 +166,11 @@ def evaluate(snapshot, previous, config, now, *, snapshot_error=None, workflow_f
         transition(state, "monitor:workflow", False, {**public, "title":"A new scan was published after the workflow failure", "detail":"A newer valid snapshot is publicly accessible."}, now, config)
     if snapshot:
         new_scan = snapshot["generated_at"] != state.get("last_snapshot_at")
-        sources = snapshot["providers"] + snapshot.get("connectivity_sources", [])
+        sources = snapshot["providers"] + snapshot.get("connectivity_sources", []) + snapshot.get("security_sources", [])
         for source in sources:
             key = "source:" + source["id"]
             failure = state["source_failures"].setdefault(key, {"count":0, "since":None})
-            good = fresh(source, now)
+            good = fresh(source, now, source.get("stale_after_minutes",45) if source.get("id")=="nvd" else 45)
             if good:
                 failure.update(count=0, since=None)
                 transition(state, key, False, {"category":"source", "provider":source["name"], "severity":"info", "status":"available", "title":"Source collection restored", "source_url":safe_url(source.get("url")), "detail":"Collection succeeded. This is not a statement that the provider's services recovered."}, now, config)
@@ -169,6 +182,8 @@ def evaluate(snapshot, previous, config, now, *, snapshot_error=None, workflow_f
             if not overdue and not good and (failure["count"] >= config["source_failure_scans"] or elapsed >= timedelta(minutes=config["source_failure_minutes"])):
                 transition(state, key, True, {"category":"source", "provider":source["name"], "severity":"major", "status":source["availability"], "title":"Source data unavailable or stale", "source_url":safe_url(source.get("url")), "detail":f"{failure['count']} distinct failed scans. Last success: {source.get('last_success_at') or 'none'}. {clean(source.get('error'), 240)} Service health is unknown."}, now, config)
         if not overdue:
+            if config.get("nvd_kev_alerts", False):
+                evaluate_nvd(snapshot.get("security_sources", []), state, config, now)
             if config.get("radar_outage_alerts", False):
                 for source in snapshot.get("connectivity_sources", []):
                     if source.get("adapter") != "radar" or not fresh(source, now): continue
@@ -227,6 +242,37 @@ def evaluate(snapshot, previous, config, now, *, snapshot_error=None, workflow_f
     state["entities"] = {key:value for key,value in state["entities"].items() if value["active"] or key in pending or (date(value.get("last_observed_at")) or now) >= cutoff}
     state["deliveries"] = [d for d in state["deliveries"] if date(d.get("accepted_at")) and date(d["accepted_at"]) >= cutoff]
     return state
+
+
+def evaluate_nvd(sources, state, config, now):
+    """Baseline first import; never alert on old KEV entries merely reanalyzed."""
+    baselines = state.setdefault("security_baselines", {})
+    for source in sources:
+        if not fresh(source, now, source["stale_after_minutes"]): continue
+        initial = source["id"] not in baselines
+        baseline = baselines.setdefault(source["id"], source["last_success_at"])
+        if not date(baseline): raise ValueError("Invalid security notification baseline")
+        for row in source["records"]:
+            if not row["known_exploited"]: continue
+            key = "security:nvd:" + row["id"]
+            if key in state["entities"]:
+                state["entities"][key]["last_observed_at"] = iso(now)
+                continue
+            # Date-only KEV additions on the baseline date may arrive later.
+            # Existing rows are seeded now; older additions never cause new alerts.
+            oldest_new = max(date(baseline).date(), (now-timedelta(days=config["retention_days"])).date())
+            if initial or date(row["kev_added_at"]).date() < oldest_new:
+                state["entities"][key] = {"active":False,"cycle":0,"sequence":0,"last_observed_at":iso(now)}
+                continue
+            if date(row["kev_added_at"]).date() > now.date(): continue
+            score = row.get("cvss")
+            assessment = f"CVSS {score.get('version')}: {score.get('score')} ({score.get('severity')}); source {score.get('source')}." if score else "CVSS not supplied."
+            payload = {"category":"security","provider":"NIST NVD","severity":"info","status":"known_exploited",
+                       "title":row["id"],"source_url":row["url"],"published_at":row["published_at"],
+                       "detail":f"Newly observed KEV addition via NVD; added {row['kev_added_at']}. {assessment} {clean(row.get('description'),450)} Guidance: {clean(row.get('required_action'),250)} Known exploitation does not establish exposure or compromise in your environment. This is a security advisory, not an outage."}
+            entity = {"active":False,"cycle":1,"sequence":0,"last_observed_at":iso(now)}
+            state["entities"][key] = entity
+            enqueue(state,key,"open",payload,now,entity)
 
 
 def enqueue_test(state, test_id, now, dashboard_url):

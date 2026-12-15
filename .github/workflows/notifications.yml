@@ -38,7 +38,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Test notification rules and delivery safety
-        run: python3 -m unittest tests.test_alerts tests.test_radar -v
+        run: python3 -m unittest tests.test_alerts tests.test_radar tests.test_nvd -v
       - name: Evaluate and deliver public outage alerts
         env:
           GITHUB_TOKEN: ${{ github.token }}

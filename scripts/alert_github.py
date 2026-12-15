@@ -43,15 +43,18 @@ def markdown(value, limit=900):
 def render(events, config):
     types = {"open":"NEW", "update":"UPDATE", "recovery":"RECOVERY", "withdrawn":"WITHDRAWN — recovery unconfirmed", "reminder":"REMINDER", "test":"TEST — not an outage"}
     body = [f"@{config['recipient']} — Global Outage Command Center", "",
-            f"{len(events)} alert event(s). Times are UTC. Provider reports, Radar intelligence and collection-health alerts are separate evidence types; none independently proves user impact.", ""]
+            f"{len(events)} alert event(s). Times are UTC. Provider reports, Radar intelligence, security advisories and collection-health alerts are separate evidence types; none independently proves user impact.", ""]
     for event in events:
         severity = "UNRATED — review needed" if event["severity"] == "unknown" else event["severity"].upper()
         origin = " · RADAR-REPORTED" if event.get("category") == "radar" else ""
+        if event.get("category") == "security": severity = "SECURITY · KNOWN EXPLOITED"
         body += [f"### {types[event['type']]} · {severity}{origin}",
                  f"**{markdown(event['provider'],120)}: {markdown(event['title'],300)}**", "",
                  f"Status: {markdown(event['status'],80)} · Observed by monitor: {event['created_at']}", ""]
         if event.get("started_at"):
             body += [f"Source start/report time: {markdown(event['started_at'],80)}", ""]
+        if event.get("published_at"):
+            body += [f"CVE publication time: {markdown(event['published_at'],80)}", ""]
         body += [markdown(event.get("detail")), ""]
         url = safe_url(event.get("source_url"))
         if url:

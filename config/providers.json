@@ -7,6 +7,7 @@
   "retries": 1,
   "max_workers": 8,
   "max_history_pages": 4,
+  "nvd": {"enabled":true,"refresh_minutes":120,"stale_after_minutes":180,"window_days":30,"page_size":500,"max_pages":4},
   "providers": [
     {"id":"aws","name":"AWS","category":"Cloud infrastructure","adapter":"aws_rss","endpoint":"https://status.aws.amazon.com/rss/all.rss","url":"https://health.aws.amazon.com/health/status","scope":"Public service events only. Updates are grouped by service/region stream; reported time is not guaranteed to be the impact start. Account-specific events require AWS Health access.","docs":"https://docs.aws.amazon.com/health/latest/ug/aws-health-dashboard-status.html"},
     {"id":"azure","name":"Microsoft Azure","category":"Cloud infrastructure","adapter":"azure_rss","endpoint":"https://rssfeed.azure.status.microsoft/en-us/status/feed/","url":"https://azure.status.microsoft/en-us/status/","scope":"Broad public incidents only. Most customer-specific issues are available in authenticated Azure Service Health.","docs":"https://learn.microsoft.com/azure/service-health/azure-status-overview"},
