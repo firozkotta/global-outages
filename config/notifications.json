@@ -1,0 +1,20 @@
+{
+  "enabled": true,
+  "channel": "github",
+  "repository": "firozkotta/global-outages",
+  "recipient": "firozkotta",
+  "snapshot_url": "https://firozkotta.github.io/global-outages/data/status.json",
+  "dashboard_url": "https://firozkotta.github.io/global-outages/",
+  "incident_severities": ["critical", "major", "unknown"],
+  "provider_ids": [],
+  "source_failure_scans": 2,
+  "source_failure_minutes": 45,
+  "snapshot_overdue_minutes": 45,
+  "reminder_hours": 4,
+  "max_reminders": 2,
+  "max_events_per_delivery": 10,
+  "max_deliveries_per_run": 3,
+  "retention_days": 30,
+  "request_timeout_seconds": 15,
+  "request_attempts": 3
+}

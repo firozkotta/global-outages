@@ -22,6 +22,10 @@ package installation or provider credentials required.
 - Latest scan attempt, last successful scan, coverage and next expected scan.
 - Independent connectivity section with public RIPE Atlas observations and a
   separate IODA collection state. Measurements never inflate provider counts.
+- GitHub notification inbox for major/critical/unrated confirmed incidents,
+  recoveries, source failures and overdue scans; durable deduplication and retries.
+  Email/mobile delivery depends on your GitHub settings. See
+  [notification setup, rules and limitations](docs/notifications.md).
 
 ### Investigation tools
 
@@ -260,6 +264,14 @@ Permissions are scoped per job:
 Actions supplies an ephemeral `GITHUB_TOKEN`. No PAT or provider credential is
 required or committed. [`test.yml`](.github/workflows/test.yml) runs Python/browser
 checks on pushes and PRs; scheduled scans run lightweight Python checks only.
+
+The separate [notification workflow](.github/workflows/notifications.yml) runs
+after scan/deploy and on its own 15-minute schedule. It has job-scoped
+`contents: write` for the independent `outage-alerts` ledger and `issues: write`
+for the alert inbox. It checks public snapshot age and can report missed scanner
+runs, but it still shares GitHub as a dependency. No notification credentials
+are added to the site or its JSON data. A labeled delivery test can be dispatched
+with `gh workflow run notifications.yml --ref main -f send_test=true`.
 
 ```sh
 gh workflow run scan-deploy.yml --ref main

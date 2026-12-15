@@ -1,0 +1,47 @@
+name: Outage notifications
+
+on:
+  workflow_run:
+    workflows: ['Scan and deploy']
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '12,27,42,57 * * * *'
+  workflow_dispatch:
+    inputs:
+      send_test:
+        description: 'Include one clearly labeled test notification'
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+# All alert planners and senders share a ledger and must run serially.
+concurrency:
+  group: global-outages-notifications
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # Independent outage-alerts ledger only.
+      issues: write # Selected repository inbox; no email or third-party credentials.
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main # Never execute code or download artifacts from the triggering run.
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Test notification rules and delivery safety
+        run: python3 -m unittest discover -s tests -p 'test_alert*.py' -v
+      - name: Evaluate and deliver public outage alerts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ALERT_SCAN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          ALERT_SEND_TEST: ${{ inputs.send_test }}
+        run: python3 scripts/notify.py --deliver
