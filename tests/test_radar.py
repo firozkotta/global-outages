@@ -53,6 +53,16 @@ class RadarParsingTests(unittest.TestCase):
         for changes,expected in cases:
             self.assertEqual(radar.annotation(event(**changes),SOURCE,NOW)['signal'],expected)
 
+    def test_platform_names_do_not_require_geography(self):
+        platform=event(scope=None,locations=[],asns=[],asnsDetails=[],origins=['example-platform'],originsDetails=[{'origin':'example-platform','name':'Example platform'}])
+        row=radar.annotation(platform,SOURCE,NOW)
+        self.assertEqual(row['name'],'Example platform');self.assertEqual(row['services'],['Example platform'])
+        self.assertEqual(row['locations'],[])
+        without_origin={**platform,'origins':[],'originsDetails':[],'description':'Reported platform outage'}
+        self.assertEqual(radar.annotation(without_origin,SOURCE,NOW)['name'],'Reported platform outage')
+        network=event(scope=None,locations=[])
+        self.assertEqual(radar.annotation(network,SOURCE,NOW)['name'],'Example network')
+
     def test_bad_lifecycle_and_schema_fail_closed(self):
         missing_end=event();del missing_end['endDate']
         cases=[event(id=None),event(locations=['invalid']),event(asns=['64500']),event(startDate='bad'),

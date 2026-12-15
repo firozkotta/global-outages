@@ -376,11 +376,11 @@
     const count=node('p',null,'panel-note'),list=node('div',null,'detection-list');list.setAttribute('aria-live','polite');details.append(count,list);
     function draw() {
       const query=search.value.toLowerCase().trim();
-      const matching=rows.filter(row=>(view.value==='all'||evidenceSignal(source,row)===view.value)&&[row.name,row.description,row.outage_type,row.cause,...row.locations,...row.locations.map(countryName),...row.asns.map(a=>`AS${a}`),...row.networks].join(' ').toLowerCase().includes(query));
+      const matching=rows.filter(row=>(view.value==='all'||evidenceSignal(source,row)===view.value)&&[row.name,row.description,row.outage_type,row.cause,...row.locations,...row.locations.map(countryName),...row.asns.map(a=>`AS${a}`),...row.networks,...(row.services||[])].join(' ').toLowerCase().includes(query));
       count.textContent=`${matching.length} / ${rows.length} annotations · ${source.details.window_days||30}-day query`;
       list.replaceChildren(...matching.map(row=>{
         const signal=evidenceSignal(source,row),item=append(node('article'),safeLink(row.name,row.url),evidenceBadge(signal));
-        item.append(node('p',[row.outage_type.replaceAll('_',' '),row.cause.replaceAll('_',' '),...row.locations.map(countryName),...row.asns.map(a=>`AS${a}`),...row.networks].join(' · ')));
+        item.append(node('p',[row.outage_type.replaceAll('_',' '),row.cause.replaceAll('_',' '),...row.locations.map(countryName),...row.asns.map(a=>`AS${a}`),...row.networks,...(row.services||[])].join(' · ')));
         if(row.description)item.append(node('p',row.description));
         append(item,append(node('p','Start: '),timestamp(row.started_at)),append(node('p',row.ended_at?'Reported end: ':'No end supplied · collected: '),timestamp(row.ended_at||row.observed_at)));
         item.append(node('p',row.ended_at?`Reported duration: ${duration(row.started_at,row.ended_at)}`:signal==='stale'?'Current duration unverified':`Time since reported start: ${duration(row.started_at)} · current impact unverified`));

@@ -180,6 +180,12 @@ Data is attributed to Cloudflare Radar, with a link to **CC BY-NC 4.0** and a no
 that it was normalized. This license permits attributed noncommercial use; see
 [Cloudflare's data license](https://developers.cloudflare.com/radar/).
 
+Live verification: the [December 15, 2026 deployment](https://github.com/firozkotta/global-outages/actions/runs/49439760311)
+authenticated successfully and published **11 Radar records** at `01:37:15Z`,
+without a pagination warning. All 11 supplied end times, including the Meta
+platform report; no historical outage was sent as a newly active alert. This is a
+point-in-time verification, not a claim that the source will always remain available.
+
 `data/status.json` includes `connectivity_sources` and `connectivity_history`.
 The latter retains 30 days of per-scan collection and observation counts, separate
 from incident history. These counts are available in JSON; the incident chart

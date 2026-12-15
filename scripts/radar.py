@@ -96,9 +96,15 @@ def annotation(row, source, now):
     names = row.get("asnsDetails") or []
     if not isinstance(names, list): raise SchemaError("Invalid Radar network metadata")
     networks = [clean(a.get("name"), 150) for a in names if isinstance(a, dict) and str(a.get("asn")) in {str(n) for n in asns} and a.get("name")]
+    origins, origin_details = row.get("origins") or [], row.get("originsDetails") or []
+    if not isinstance(origins, list) or any(not isinstance(o, str) for o in origins) or not isinstance(origin_details, list):
+        raise SchemaError("Invalid Radar platform metadata")
+    services = [clean(o.get("name") or o.get("origin"), 150) for o in origin_details if isinstance(o, dict) and o.get("origin") in origins]
+    services = sorted(set(services or [clean(o, 150) for o in origins]))
+    title = clean(row.get("scope"),250) or " / ".join(services or networks) or ", ".join(sorted(set(locations))) or clean(row.get("description"),180) or "Scope not specified"
     return {"id":"radar:" + str(row["id"]), "source_id":str(row["id"]), "event_type":kind,
             "signal":signal, "confidence":"radar_reported", "severity":"unknown",
-            "name":clean(row.get("scope"), 250) or ", ".join(sorted(set(locations))) or "Location not specified",
+            "name":title[:250], "services":services,
             "description":clean(row.get("description"), 1500), "locations":sorted(set(c.upper() for c in locations)),
             "asns":sorted(set(asns)), "networks":networks, "outage_type":scope or "UNKNOWN", "cause":cause or "UNKNOWN",
             "started_at":iso(start), "ended_at":iso(end) if end else None, "observed_at":iso(now),
