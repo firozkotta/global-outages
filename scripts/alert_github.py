@@ -43,10 +43,11 @@ def markdown(value, limit=900):
 def render(events, config):
     types = {"open":"NEW", "update":"UPDATE", "recovery":"RECOVERY", "withdrawn":"WITHDRAWN — recovery unconfirmed", "reminder":"REMINDER", "test":"TEST — not an outage"}
     body = [f"@{config['recipient']} — Global Outage Command Center", "",
-            f"{len(events)} alert event(s). Times are UTC. This is provider-reported evidence, not independent proof of user impact.", ""]
+            f"{len(events)} alert event(s). Times are UTC. Provider reports, Radar intelligence and collection-health alerts are separate evidence types; none independently proves user impact.", ""]
     for event in events:
         severity = "UNRATED — review needed" if event["severity"] == "unknown" else event["severity"].upper()
-        body += [f"### {types[event['type']]} · {severity}",
+        origin = " · RADAR-REPORTED" if event.get("category") == "radar" else ""
+        body += [f"### {types[event['type']]} · {severity}{origin}",
                  f"**{markdown(event['provider'],120)}: {markdown(event['title'],300)}**", "",
                  f"Status: {markdown(event['status'],80)} · Observed by monitor: {event['created_at']}", ""]
         if event.get("started_at"):

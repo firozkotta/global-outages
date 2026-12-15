@@ -4,8 +4,9 @@
 
 A static, dark-mode command center for official cloud, SaaS, network and enterprise
 service status. Python 3.12 scans every 15 minutes using GitHub Actions. The browser
-checks the latest published JSON every 60 seconds. No server, paid API, Python
-package installation or provider credentials required.
+checks the latest published JSON every 60 seconds. No server, paid API or Python
+package installation is required. The optional Cloudflare Radar integration uses
+a free read-only API token stored in GitHub Actions secrets; other feeds are public.
 
 ## Dashboard
 
@@ -20,8 +21,9 @@ package installation or provider credentials required.
   status. Source availability is separate from service health.
 - 24-hour, 7-day and 30-day incident charts with an accessible data table.
 - Latest scan attempt, last successful scan, coverage and next expected scan.
-- Independent connectivity section with public RIPE Atlas observations and a
-  separate IODA collection state. Measurements never inflate provider counts.
+- Independent connectivity section with RIPE Atlas, IODA and Cloudflare Radar.
+  Radar includes location/network search, lifecycle filters and source attribution.
+  Independent evidence never inflates provider counts.
 - GitHub notification inbox for major/critical/unrated confirmed incidents,
   recoveries, source failures and overdue scans; durable deduplication and retries.
   Email/mobile delivery depends on your GitHub settings. See
@@ -135,10 +137,10 @@ outages. Single-target loss, mixed replies, missing samples and stale evidence a
 shown separately. ICMP filtering, a probe's local network or an individual target
 can affect results. This small panel is not representative global coverage.
 
-**IODA — collector configured; not yet verified with a successful live payload.**
-The [public API](https://api.ioda.inetintel.cc.gatech.edu/v2/) timed out during local
-verification. The dashboard explicitly shows **Unavailable** until a collection
-succeeds. The parser follows the official
+**IODA — integrated; live collection verified on December 15, 2026 UTC.**
+The [public API](https://api.ioda.inetintel.cc.gatech.edu/v2/) initially timed out;
+a later production scan collected 100 observations and displayed the result-limit
+warning. Failures remain unavailable or stale, never operational. The parser follows the official
 [API implementation](https://github.com/InetIntel/ioda-api) and is covered by schema
 and failure tests. Each scan requests `/v2/outages/events` with `format=ioda`,
 `entityType=country`, Unix `from`/`until` timestamps for the last 24 hours, and at
@@ -147,23 +149,55 @@ Detector events remain **suspected**, with raw detector scores, original links a
 source-supplied start/end times. Missing times are not invented; an empty result
 does not establish connectivity. No geographic outage is inferred from a failed API.
 
+**Cloudflare Radar — authenticated, optional integration.**
+[`scripts/radar.py`](scripts/radar.py) reads the official
+[`/radar/annotations/outages` API](https://developers.cloudflare.com/radar/investigate/outages/).
+It queries a fixed 30-day interval with at most three pages of 100 records and
+shows any incomplete-window warning. Annotation IDs are deduplicated. Locations,
+ASNs, network names, scope, reported cause, start/end dates and original links are
+preserved; narratives become plain text. Outages, ended reports, maintenance and
+other annotations stay distinct. Missing end times do not prove current impact.
+Radar does not supply provider severity, so no Critical/Major severity is invented.
+
+Earlier records missing from a successful subsequent response remain visible as
+stale for up to 30 days. Disappearance never implies recovery. Failed or rejected
+requests retain the last successful collection as stale; missing credentials are
+explicitly unavailable. `Retry-After` delays longer than a short request retry are
+persisted across scans. Empty responses are not evidence of healthy connectivity.
+
+Create a token with **Account → Radar → Read**, then store it as the repository
+Actions secret **`CLOUDFLARE_RADAR_API_TOKEN`**. Account API tokens are supported by
+Cloudflare. Only the main-branch scan step receives the token; the frontend and
+notification job never receive it. Authorization is sent only to the fixed
+Cloudflare endpoint, redirects are refused, and raw error bodies are not published.
+Local scans work without the token and report Radar unavailable (or stale if cached).
+Store any local credential in your shell environment, never in config or data files.
+
+Radar reports have separate GitHub notifications for configured outage scopes;
+explicit end reports close only previously alerted records. Other annotations and
+maintenance do not create outage alerts. See [notification rules](docs/notifications.md).
+Data is attributed to Cloudflare Radar, with a link to **CC BY-NC 4.0** and a note
+that it was normalized. This license permits attributed noncommercial use; see
+[Cloudflare's data license](https://developers.cloudflare.com/radar/).
+
 `data/status.json` includes `connectivity_sources` and `connectivity_history`.
 The latter retains 30 days of per-scan collection and observation counts, separate
 from incident history. These counts are available in JSON; the incident chart
 does not chart measurements. Failed collections retain the last successful evidence
 as stale, with attention/missing counts left unknown in the new history sample.
 
-### Additional sources investigated — not integrated
+### Extended intelligence integration status
 
-These services are linked in the dashboard and excluded from source-success and
-operational counts. No restricted API, unofficial proxy or HTML scraping is used.
+These services are linked in the dashboard. Radar collection health appears in
+the independent evidence section; the other services remain unintegrated.
+No access restriction is bypassed, and no unofficial proxy or HTML scraping is used.
 
 | Source | Finding | Links |
 |---|---|---|
 | Downdetector | Commercial Enterprise access and credentials required | [Website](https://downdetector.com/) · [API](https://downdetectorapi.com/) |
 | ThousandEyes Internet Outages Map | Map is public; API requires a bearer credential and account entitlements | [Map](https://www.thousandeyes.com/outages/) · [API](https://developer.cisco.com/docs/thousandeyes/getting-started/) |
-| Cloudflare Radar | Free API with an account and Radar Read token; no token configured | [Outage center](https://radar.cloudflare.com/outage-center) · [API setup](https://developers.cloudflare.com/radar/get-started/first-request/) |
-| StatusGator | Organization account and administrator-issued bearer token required | [Website](https://statusgator.com/) · [API v3](https://statusgator.com/api/v3/docs) |
+| Cloudflare Radar | Integrated through a free Radar Read token; collection health shown separately | [Outage center](https://radar.cloudflare.com/outage-center) · [API setup](https://developers.cloudflare.com/radar/get-started/first-request/) |
+| StatusGator | Not integrated; organization/admin-issued API token needed. Free tier permits 3 monitors | [Plans](https://statusgator.com/plans) · [API v3](https://statusgator.com/api/v3/docs) |
 | IsDown | API key and Enterprise plan per published quick start | [Website](https://isdown.app/) · [Requirements](https://dev.isdown.app/quick-start) |
 
 ## Run locally
@@ -261,8 +295,9 @@ Permissions are scoped per job:
 - Deployer: `pages: write`, `id-token: write`; no contents write.
 - Tests: `contents: read`; no deploy/repository mutation privileges.
 
-Actions supplies an ephemeral `GITHUB_TOKEN`. No PAT or provider credential is
-required or committed. [`test.yml`](.github/workflows/test.yml) runs Python/browser
+Actions supplies an ephemeral `GITHUB_TOKEN`. No PAT is required. The optional
+Radar secret is scoped to the collection step and is never committed or published.
+[`test.yml`](.github/workflows/test.yml) runs Python/browser
 checks on pushes and PRs; scheduled scans run lightweight Python checks only.
 
 The separate [notification workflow](.github/workflows/notifications.yml) runs

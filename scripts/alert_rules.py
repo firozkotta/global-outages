@@ -42,6 +42,8 @@ def validate_config(config):
         raise ValueError("Invalid notification severity selection")
     if not isinstance(config.get("provider_ids"), list):
         raise ValueError("Invalid provider routing")
+    if not isinstance(config.get("radar_outage_alerts", False), bool) or not isinstance(config.get("radar_outage_types", []), list) or not set(config.get("radar_outage_types", [])) <= {"NATIONWIDE", "REGIONAL", "NETWORK", "PLATFORM"}:
+        raise ValueError("Invalid Radar alert routing")
     for key, low, high in (("source_failure_scans", 1, 10), ("source_failure_minutes", 15, 1440),
                           ("snapshot_overdue_minutes", 20, 1440), ("reminder_hours", 1, 72),
                           ("max_reminders", 0, 10), ("max_events_per_delivery", 1, 20),
@@ -70,6 +72,11 @@ def validate_snapshot(snapshot, now):
     for source in providers + connectivity:
         if not isinstance(source, dict) or not isinstance(source.get("id"), str) or not isinstance(source.get("name"), str) or source.get("availability") not in {"available", "stale", "unavailable"}:
             raise ValueError("Invalid source identity or availability")
+        if source.get("adapter") == "radar":
+            if not isinstance(source.get("observations"), list): raise ValueError("Invalid Radar observations")
+            for row in source["observations"]:
+                if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"].startswith("radar:") or row.get("confidence") != "radar_reported" or row.get("severity") != "unknown" or row.get("signal") not in {"radar_outage", "radar_ended", "radar_maintenance", "radar_annotation"} or not isinstance(row.get("locations"), list) or not isinstance(row.get("asns"), list) or not date(row.get("started_at")) or (row.get("ended_at") is not None and not date(row["ended_at"])):
+                    raise ValueError("Invalid Radar annotation")
     ids = {p["id"] for p in providers}
     if len(ids) != len(providers) or any(p.get("availability") not in {"available", "stale", "unavailable"} or not isinstance(p.get("components"), list) for p in providers):
         raise ValueError("Invalid published provider state")
@@ -162,6 +169,27 @@ def evaluate(snapshot, previous, config, now, *, snapshot_error=None, workflow_f
             if not overdue and not good and (failure["count"] >= config["source_failure_scans"] or elapsed >= timedelta(minutes=config["source_failure_minutes"])):
                 transition(state, key, True, {"category":"source", "provider":source["name"], "severity":"major", "status":source["availability"], "title":"Source data unavailable or stale", "source_url":safe_url(source.get("url")), "detail":f"{failure['count']} distinct failed scans. Last success: {source.get('last_success_at') or 'none'}. {clean(source.get('error'), 240)} Service health is unknown."}, now, config)
         if not overdue:
+            if config.get("radar_outage_alerts", False):
+                for source in snapshot.get("connectivity_sources", []):
+                    if source.get("adapter") != "radar" or not fresh(source, now): continue
+                    for row in source["observations"]:
+                        if row.get("stale"): continue
+                        key = "intelligence:" + row["id"]
+                        tracked = state["entities"].get(key, {}).get("active", False)
+                        place = ", ".join(row["locations"] + [f"AS{a}" for a in row["asns"]]) or "Location not specified"
+                        payload = {"category":"radar", "provider":"Cloudflare Radar", "severity":"unknown",
+                                   "title":clean(row.get("name"),250), "status":row["signal"], "source_url":source["url"],
+                                   "started_at":row["started_at"], "detail":f"Radar-reported evidence; not a provider-confirmed incident. Scope: {row.get('outage_type', 'UNKNOWN')}; locations/networks: {place}; reported cause: {row.get('cause', 'UNKNOWN')}. {clean(row.get('description'),700)} Attribution: Cloudflare Radar, CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/)."}
+                        is_outage = row.get("event_type") == "OUTAGE" and row.get("cause") != "MAINTENANCE"
+                        if is_outage and row["signal"] == "radar_outage" and row["ended_at"] is None and (tracked or row.get("outage_type") in config.get("radar_outage_types", [])):
+                            payload["detail"] += " No end has been supplied by Radar; this is not an independent liveness check."
+                            transition(state,key,True,payload,now,config,signature=row.get("outage_type", "UNKNOWN")+":"+row.get("cause", "UNKNOWN"))
+                        elif tracked and is_outage and row["signal"] == "radar_ended" and row["ended_at"]:
+                            payload["detail"] += " Radar supplied end time: " + row["ended_at"]
+                            transition(state,key,False,payload,now,config)
+                        elif tracked and not is_outage:
+                            payload["detail"] += " Radar reclassified this record; service recovery is unconfirmed."
+                            transition(state,key,False,payload,now,config,close_type="withdrawn")
             providers = {p["id"]:p for p in snapshot["providers"]}
             relevant = set()
             for item in snapshot["incidents"]:

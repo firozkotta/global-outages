@@ -3,6 +3,80 @@ const fs=require('fs');
 const path=require('path');
 const collected=JSON.parse(fs.readFileSync(path.join(__dirname,'../../data/status.json'),'utf8'));
 
+function radarSnapshot() {
+  const snapshot=freshEvidence(),now=snapshot.generated_at;
+  const base={id:'radar:example',source_id:'example',event_type:'OUTAGE',confidence:'radar_reported',severity:'unknown',
+    name:'Example region',description:'Source description',locations:['US'],asns:[64500],networks:['Example network'],
+    outage_type:'REGIONAL',cause:'POWER_OUTAGE',started_at:new Date(Date.now()-3600000).toISOString(),ended_at:null,
+    observed_at:now,url:'https://radar.cloudflare.com/outage-center',stale:false,signal:'radar_outage'};
+  const source={id:'cloudflare-radar',name:'Cloudflare Radar',adapter:'radar',availability:'available',last_success_at:now,
+    url:'https://radar.cloudflare.com/outage-center',docs:'https://developers.cloudflare.com/radar/',scope:'Independent Radar outage annotations',
+    attribution:'Cloudflare Radar · CC BY-NC 4.0',error:null,warnings:[],details:{window_days:30},
+    observations:[base,{...base,id:'radar:ended',name:'Ended example',locations:['BR'],asns:[],networks:[],signal:'radar_ended',ended_at:now},
+      {...base,id:'radar:maintenance',signal:'radar_maintenance',cause:'MAINTENANCE',name:'Maintenance example'}]};
+  snapshot.connectivity_sources=snapshot.connectivity_sources.filter(s=>s.adapter!=='radar').concat(source);
+  Object.assign(snapshot.external_sources.find(s=>s.name==='Cloudflare Radar'),{status:'integrated',source_id:source.id,reason:'Collected in Internet connectivity evidence.'});
+  return snapshot;
+}
+
+test('Radar geography filters, lifecycle and attribution stay separate from provider counts',async({page})=>{
+  const snapshot=radarSnapshot();
+  await page.route('**/data/status.json*',route=>route.fulfill({json:snapshot}));
+  await page.goto('./');
+  await expect(page.locator('#load-error')).toBeHidden();
+  await expect(page.locator('#external-source-count')).toHaveText('1 integrated · 4 not integrated');
+  await expect(page.locator('#evidence-cloudflare-radar')).toContainText('CC BY-NC 4.0');
+  await expect(page.locator('#coverage-count')).toContainText(`/ ${snapshot.providers.length}`);
+  const before=await page.locator('#summary').innerText();
+  await page.click('#evidence-toggle-cloudflare-radar');
+  await expect(page.locator('#evidence-cloudflare-radar .detection-list article')).toHaveCount(3);
+  await page.fill('#radar-search','brazil');
+  await expect(page.locator('#evidence-cloudflare-radar .detection-list article')).toHaveCount(1);
+  await expect(page.locator('#evidence-cloudflare-radar .detection-list')).toContainText('Radar reports ended');
+  await page.fill('#radar-search','AS64500');await page.selectOption('#radar-view','radar_outage');
+  await expect(page.locator('#evidence-cloudflare-radar .detection-list article')).toHaveCount(1);
+  await expect(page.locator('#evidence-cloudflare-radar .detection-list')).toContainText('current impact unverified');
+  await page.selectOption('#timezone','utc');
+  await expect(page.locator('#radar-search')).toHaveValue('AS64500');
+  await expect(page.locator('#evidence-cloudflare-radar .detection-list')).toContainText('UTC');
+  expect(await page.locator('#summary').innerText()).toBe(before);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await page.locator('#evidence-cloudflare-radar').screenshot({path:test.info().outputPath('radar.png')});
+});
+
+test('Radar stale evidence and failed refresh cannot claim current outages',async({page})=>{
+  const snapshot=radarSnapshot();snapshot.connectivity_sources.find(s=>s.adapter==='radar').observations[0].stale=true;
+  await page.route('**/data/status.json*',route=>route.fulfill({json:snapshot}));await page.goto('./');
+  await page.click('#evidence-toggle-cloudflare-radar');
+  await expect(page.locator('#evidence-cloudflare-radar .evidence-metrics strong').first()).toHaveText('0');
+  await expect(page.locator('#evidence-cloudflare-radar .detection-list')).toContainText('Current duration unverified');
+  await page.route('**/data/status.json*',route=>route.abort());await page.click('#refresh');
+  await expect(page.locator('#evidence-cloudflare-radar')).toContainText('Stale collection');
+  await expect(page.locator('#evidence-cloudflare-radar .detection-list')).not.toContainText('Radar reports ended');
+  await expect(page.locator('#external-sources')).toContainText('Integrated · data stale / unavailable');
+});
+
+test('Radar unavailable and empty states never imply healthy internet',async({page})=>{
+  const snapshot=radarSnapshot(),source=snapshot.connectivity_sources.find(s=>s.adapter==='radar');source.observations=[];
+  await page.route('**/data/status.json*',route=>route.fulfill({json:snapshot}));await page.goto('./');
+  await expect(page.locator('#evidence-cloudflare-radar')).toContainText('does not establish internet availability');
+  source.availability='unavailable';source.last_success_at=null;source.error='Radar authorization failed; check token validity and Radar Read permission';
+  await page.click('#refresh');
+  await expect(page.locator('#evidence-cloudflare-radar')).toContainText('Awaiting first successful collection');
+  await expect(page.locator('#evidence-cloudflare-radar')).toContainText('Radar authorization failed');
+  await expect(page.locator('#evidence-cloudflare-radar .operational')).toHaveCount(0);
+});
+
+test('Radar external narratives and links are rendered safely',async({page})=>{
+  const snapshot=radarSnapshot(),row=snapshot.connectivity_sources.find(s=>s.adapter==='radar').observations[0];
+  row.name='<img src=x onerror="window.outageXss=1">';row.description='<script>window.outageXss=2</script>';row.url='javascript:window.outageXss=3';
+  await page.route('**/data/status.json*',route=>route.fulfill({json:snapshot}));await page.goto('./');
+  await page.click('#evidence-toggle-cloudflare-radar');
+  await expect(page.locator('#evidence-cloudflare-radar')).toContainText('<img src=x');
+  await expect(page.locator('#evidence-cloudflare-radar img, #evidence-cloudflare-radar script, #evidence-cloudflare-radar a[href^="javascript:"]')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.outageXss)).toBeUndefined();
+});
+
 test('real collected data, filters, trends, timezone and responsive layout',async({page})=>{
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto('./');
@@ -279,7 +353,7 @@ function freshEvidence() {
 test('new providers and real connectivity observations are inspectable on all screen sizes',async({page})=>{
   await page.goto('./');
   for(const id of ['google-workspace','claude','stripe','digitalocean'])await expect(page.locator(`#provider-${id}`)).toHaveCount(1);
-  await expect(page.locator('#connectivity-sources .evidence-card')).toHaveCount(2);
+  await expect(page.locator('#connectivity-sources .evidence-card')).toHaveCount(collected.connectivity_sources.length);
   await page.click('#evidence-toggle-ripe-atlas');
   await expect(page.locator('#evidence-ripe-atlas tbody tr')).toHaveCount(18);
   await expect(page.locator('#evidence-ripe-atlas tbody')).toContainText('K-root');
@@ -301,7 +375,7 @@ test('measurement evidence remains outside provider counts and incident filters'
   await expect(page.locator('#coverage-count')).toContainText(`/ ${snapshot.providers.length}`);
   await expect(page.locator('#evidence-ripe-atlas .evidence-metrics')).toContainText('Suspected paths');
   await page.selectOption('#filter-provider','stripe');
-  await expect(page.locator('#connectivity-sources .evidence-card')).toHaveCount(2);
+  await expect(page.locator('#connectivity-sources .evidence-card')).toHaveCount(snapshot.connectivity_sources.length);
   await expect(page.locator('#provider-matrix .provider-card')).toHaveCount(1);
   await page.click('#metric-critical');
   await expect(page.locator('#timeline .incident-card')).toHaveCount(expected);

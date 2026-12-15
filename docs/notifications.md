@@ -23,6 +23,8 @@ after re-enabling. Review the queue before resuming after a long pause.
 | Explicit recovery | Alert only when a previously tracked incident becomes resolved/postmortem in a fresh successful source snapshot |
 | Incident withdrawn | State “recovery unconfirmed”; disappearance is never a recovery |
 | Component-only major outage | Alert when the provider reports `major_outage` and no eligible incident already covers that provider; keep component evidence distinct from published incidents |
+| Radar outage annotation | Separate RADAR-REPORTED / UNRATED alert for a fresh OUTAGE annotation with no end supplied and a configured scope; never increments provider incident counts |
+| Radar end / reclassification | An explicit end closes a previously alerted outage; reclassification to other evidence withdraws it with recovery unconfirmed. Missing or stale records never close alerts |
 | Source failure | Alert after two distinct failed scans, or the configured failure duration; connectivity feed failures are source failures, not country outages |
 | Source restored | Say collection recovered; do not imply the provider's services recovered |
 | Overdue scan | Alert when the published scan is older than 45 minutes; suppress the resulting flood of individual stale-source alerts |
@@ -37,6 +39,13 @@ reports whose feed lacks a usable severity field. Set `incident_severities` and
 providers; source and monitor-health alerts remain enabled across the deployment.
 Repeated source checks against the same snapshot do not increment failure counts.
 Independent Atlas path observations are not sent as provider-confirmed outages.
+Radar alerts use `radar_outage_alerts` and `radar_outage_types`, independently of
+provider routing. Defaults cover NATIONWIDE, REGIONAL, NETWORK and PLATFORM reports.
+Radar supplies no provider severity; these remain Unrated, with source attribution
+and a CC BY-NC 4.0 license link. Narrative-only updates are suppressed; a scope or
+cause change sends an update. The existing reminder limits apply. Maintenance and
+other annotation types are not outage alerts. Source-restored messages concern
+collection only. No Cloudflare credential is needed by the notification workflow.
 
 **Delivery and persistence**
 

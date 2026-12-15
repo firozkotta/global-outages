@@ -327,11 +327,19 @@
     $('provider-count').textContent=`${providers.length} / ${state.data.providers.length} providers · expand for source details`;
   }
   function renderSources() {
-    $('external-sources').replaceChildren(...state.data.external_sources.map(s=>append(node('article',null,'external-card'),node('h3',s.name),node('p',s.reason),safeLink('Visit source',s.url),safeLink('API documentation',s.docs))));
+    const integrated=state.data.external_sources.filter(s=>s.status==='integrated').length;
+    $('external-source-count').textContent=`${integrated} integrated · ${state.data.external_sources.length-integrated} not integrated`;
+    $('external-sources').replaceChildren(...state.data.external_sources.map(s=>{
+      const source=state.data.connectivity_sources?.find(p=>p.id===s.source_id);
+      const status=s.status==='integrated'?(source?(stale(source)?'Integrated · data stale / unavailable':'Integrated · feed collected'):'Configured · awaiting collection'):'Not integrated';
+      const card=append(node('article',null,'external-card'),node('h3',s.name),badge(status),node('p',s.reason),safeLink('Visit source',s.url),safeLink('API documentation',s.docs));
+      if(source){const link=node('a','Inspect collected evidence','source-link');link.href=`#evidence-${source.id}`;card.append(link);}
+      return card;
+    }));
   }
-  const evidenceLabels={replies_observed:'Replies observed',partial_replies:'Mixed / partial evidence',repeated_no_reply:'Suspected path disruption',no_reply:'No reply in latest sample',missing:'Missing evidence',stale:'Stale evidence',detected:'Suspected disruption',ended:'Detection ended'};
+  const evidenceLabels={replies_observed:'Replies observed',partial_replies:'Mixed / partial evidence',repeated_no_reply:'Suspected path disruption',no_reply:'No reply in latest sample',missing:'Missing evidence',stale:'Stale evidence',detected:'Suspected disruption',ended:'Detection ended',radar_outage:'Radar-reported · no end supplied',radar_ended:'Radar reports ended',radar_maintenance:'Radar maintenance annotation',radar_annotation:'Other Radar annotation'};
   function evidenceSignal(source,row) {
-    if(stale(source))return 'stale';
+    if(stale(source)||row.stale)return 'stale';
     if(source.adapter==='atlas'&&!['missing','stale'].includes(row.signal)) {
       const age=Date.now()-Date.parse(row.observed_at);
       if(!Number.isFinite(age)||age< -120000)return 'missing';
@@ -339,7 +347,7 @@
     }
     return row.signal;
   }
-  function evidenceBadge(signal) {return badge(evidenceLabels[signal]||signal,['detected','repeated_no_reply'].includes(signal)?'major':['missing','stale'].includes(signal)?'stale':'unknown');}
+  function evidenceBadge(signal) {return badge(evidenceLabels[signal]||signal,['detected','repeated_no_reply','radar_outage'].includes(signal)?'major':['missing','stale'].includes(signal)?'stale':'unknown');}
   function countryName(code) {
     if(!code)return 'Country not provided';
     try{return new Intl.DisplayNames(undefined,{type:'region'}).of(code);}catch{return code;}
@@ -349,6 +357,38 @@
     headers.forEach(label=>{const th=node('th',label);th.scope='col';head.append(th);});
     append(table,append(node('thead'),head),body);
     return {table,body};
+  }
+  function renderRadar(source,card,openIds) {
+    card.classList.add('radar-card');
+    const rows=source.observations,signals=rows.map(row=>evidenceSignal(source,row));
+    const metrics=node('div',null,'evidence-metrics');
+    [['radar_outage','Reports without end'],['radar_ended','Reported ended'],['radar_maintenance','Maintenance'],['stale','Stale records']].forEach(([signal,label])=>metrics.append(append(node('div'),node('strong',signals.filter(s=>s===signal).length),node('span',label))));
+    card.append(metrics,node('p','Radar is independent outage intelligence. Severity is not supplied. A report without an end time is not an independent check of current impact. Provider summary cards and filters exclude these records.','panel-note'));
+    if(!rows.length)card.append(node('p','No Radar annotations returned in the sampled window. This does not establish internet availability.','empty-evidence'));
+    const details=node('details',null,'evidence-details');details.id=`evidence-details-${source.id}`;details.open=openIds.has(details.id);
+    const summary=node('summary',`Inspect ${rows.length} Radar annotations`);summary.id=`evidence-toggle-${source.id}`;details.append(summary);
+    const search=node('input');search.id='radar-search';search.type='search';search.placeholder='Country, network, scope or description';search.value=state.radarQuery||'';
+    const view=node('select');view.id='radar-view';
+    [['all','All annotations'],['radar_outage','Reports without end'],['radar_ended','Reported ended'],['radar_maintenance','Maintenance'],['radar_annotation','Other annotations'],['stale','Stale records']].forEach(([value,label])=>{const o=node('option',label);o.value=value;view.append(o);});view.value=state.radarView||'all';
+    const searchLabel=node('label','Search Radar');searchLabel.htmlFor=search.id;
+    const viewLabel=node('label','Show');viewLabel.htmlFor=view.id;
+    details.append(append(node('div',null,'radar-controls'),append(searchLabel,search),append(viewLabel,view)));
+    const count=node('p',null,'panel-note'),list=node('div',null,'detection-list');list.setAttribute('aria-live','polite');details.append(count,list);
+    function draw() {
+      const query=search.value.toLowerCase().trim();
+      const matching=rows.filter(row=>(view.value==='all'||evidenceSignal(source,row)===view.value)&&[row.name,row.description,row.outage_type,row.cause,...row.locations,...row.locations.map(countryName),...row.asns.map(a=>`AS${a}`),...row.networks].join(' ').toLowerCase().includes(query));
+      count.textContent=`${matching.length} / ${rows.length} annotations · ${source.details.window_days||30}-day query`;
+      list.replaceChildren(...matching.map(row=>{
+        const signal=evidenceSignal(source,row),item=append(node('article'),safeLink(row.name,row.url),evidenceBadge(signal));
+        item.append(node('p',[row.outage_type.replaceAll('_',' '),row.cause.replaceAll('_',' '),...row.locations.map(countryName),...row.asns.map(a=>`AS${a}`),...row.networks].join(' · ')));
+        if(row.description)item.append(node('p',row.description));
+        append(item,append(node('p','Start: '),timestamp(row.started_at)),append(node('p',row.ended_at?'Reported end: ':'No end supplied · collected: '),timestamp(row.ended_at||row.observed_at)));
+        item.append(node('p',row.ended_at?`Reported duration: ${duration(row.started_at,row.ended_at)}`:signal==='stale'?'Current duration unverified':`Time since reported start: ${duration(row.started_at)} · current impact unverified`));
+        return item;
+      }));
+      if(!matching.length)list.append(node('p','No Radar annotations match these filters.','empty-evidence'));
+    }
+    search.addEventListener('input',()=>{state.radarQuery=search.value;draw();});view.addEventListener('change',()=>{state.radarView=view.value;draw();});draw();card.append(details);
   }
   function renderConnectivity() {
     const sources=state.data.connectivity_sources||[];
@@ -382,6 +422,8 @@
           body.append(append(tr,identity,append(node('td'),evidenceBadge(signal)),targets,append(node('td'),timestamp(row.observed_at))));
         });
         const scroll=append(node('div',null,'evidence-scroll'),table);scroll.tabIndex=0;scroll.setAttribute('role','region');scroll.setAttribute('aria-label','Public probe measurements, scroll to see all probes and columns');details.append(node('p','Scroll to see all probes and target columns.','panel-note'),scroll);card.append(details);
+      } else if(source.adapter==='radar') {
+        renderRadar(source,card,openIds);
       } else {
         const rows=source.observations;
         if(!rows.length)card.append(node('p',available?'No detections returned in the sampled window. This does not establish internet availability.':'Last collected window contained no detections. Current connectivity is unknown.','empty-evidence'));
@@ -398,6 +440,7 @@
         }
       }
       card.append(append(node('div',null,'evidence-footer'),node('small',source.attribution),safeLink('Source',source.url),safeLink('Documentation',source.docs)));
+      if(source.adapter==='radar')card.lastElementChild.append(safeLink('CC BY-NC 4.0','https://creativecommons.org/licenses/by-nc/4.0/'));
       return card;
     });
     $('connectivity-sources').replaceChildren(...(cards.length?cards:[node('p','Independent evidence is awaiting its first scan.','empty-state')]));
@@ -408,7 +451,7 @@
   function render() {
     if(!state.data)return;
     const focused=document.activeElement?.id;
-    updateControls();renderSummary();renderTrends();renderTimeline();renderProviders();renderContinuity();renderConnectivity();
+    updateControls();renderSummary();renderTrends();renderTimeline();renderProviders();renderContinuity();renderConnectivity();renderSources();
     state.freshnessKey=freshnessKey();
     if(focused&&document.activeElement===document.body)$(focused)?.focus({preventScroll:true});
   }
@@ -418,7 +461,7 @@
     if(data.providers.some(p=>!Array.isArray(p.components)||!Array.isArray(p.warnings)))throw new Error('Provider schema is invalid');
     if(data.incidents.some(i=>!ids.has(i.provider_id)||!Array.isArray(i.services)||!Array.isArray(i.regions)||!(i.severity in rank)))throw new Error('Incident schema is invalid');
     if(data.connectivity_sources!==undefined) {
-      if(!Array.isArray(data.connectivity_sources)||data.connectivity_sources.some(s=>!s||!['atlas','ioda'].includes(s.adapter)||!['available','stale','unavailable'].includes(s.availability)||!Array.isArray(s.observations)||!Array.isArray(s.warnings)||!s.details||s.observations.some(r=>!r||!(r.signal in evidenceLabels)||(s.adapter==='atlas'&&(!Array.isArray(r.targets)||!Number.isFinite(s.details.evidence_max_age_minutes)||r.targets.some(t=>!t||!(t.signal in evidenceLabels)))))))throw new Error('Connectivity schema is invalid');
+      if(!Array.isArray(data.connectivity_sources)||data.connectivity_sources.some(s=>!s||!['atlas','ioda','radar'].includes(s.adapter)||!['available','stale','unavailable'].includes(s.availability)||!Array.isArray(s.observations)||!Array.isArray(s.warnings)||!s.details||s.observations.some(r=>!r||!(r.signal in evidenceLabels)||(s.adapter==='atlas'&&(!Array.isArray(r.targets)||!Number.isFinite(s.details.evidence_max_age_minutes)||r.targets.some(t=>!t||!(t.signal in evidenceLabels))))||(s.adapter==='radar'&&s.observations.some(r=>!['name','description','outage_type','cause'].every(k=>typeof r[k]==='string')||!['locations','asns','networks'].every(k=>Array.isArray(r[k])))))))throw new Error('Connectivity schema is invalid');
     }
     return data;
   }
@@ -431,7 +474,7 @@
       const data=validate(await response.json());
       if(state.data && Date.parse(data.generated_at)<Date.parse(state.data.generated_at))throw new Error('Server returned an older snapshot');
       state.data=data;state.transportFailed=false;$('load-error').hidden=true;
-      populateFilters();restoreView();render();renderSources();syncURL();
+      populateFilters();restoreView();render();syncURL();
     } catch(error) {
       state.transportFailed=true;
       $('load-error').textContent=state.data?'Could not refresh the published snapshot. Showing stale, last-known data. Automatic retry in 60 seconds.':'The collected snapshot could not be loaded. No service health can be confirmed. Use Refresh data to retry.';

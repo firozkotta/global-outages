@@ -13,8 +13,10 @@ import math
 from urllib.parse import urlencode, quote
 
 try:
+    from . import radar
     from .scan import SchemaError, UTC, clean, date, error_text, iso, json_object, request, require_list, safe_url
 except ImportError:
+    import radar
     from scan import SchemaError, UTC, clean, date, error_text, iso, json_object, request, require_list, safe_url
 
 
@@ -168,17 +170,32 @@ def collect_ioda(source, fetch, now):
 def collect_source(source, settings, previous, now, fetch=None):
     state = {key: source[key] for key in ("id", "name", "adapter", "endpoint", "url", "scope", "docs", "attribution")}
     state.update(checked_at=iso(now), last_success_at=None, availability="unavailable", observations=[], warnings=[], error=None, details={})
-    fetch = fetch or (lambda url: request(url, settings))
     try:
-        collector = {"atlas": collect_atlas, "ioda": collect_ioda}[source["adapter"]]
+        if source["adapter"] == "radar":
+            if previous and date(previous.get("retry_not_before")) and now < date(previous["retry_not_before"]):
+                raise radar.RadarError("Radar collection is waiting for the API retry delay", previous["retry_not_before"])
+            fetch = fetch or radar.authenticated_fetch(settings)
+        else:
+            fetch = fetch or (lambda url: request(url, settings))
+        collector = {"atlas": collect_atlas, "ioda": collect_ioda, "radar": radar.collect}[source["adapter"]]
         state["observations"], state["warnings"], state["details"] = collector(source, fetch, now)
+        if source["adapter"] == "radar" and previous:
+            current = {row["id"] for row in state["observations"]}
+            retained = [{**copy.deepcopy(row), "stale":True} for row in previous.get("observations", []) if row["id"] not in current and (date(row.get("ended_at") or row.get("observed_at")) or now-timedelta(days=31)) >= now-timedelta(days=30)]
+            state["observations"].extend(retained)
+            if retained: state["warnings"].append("Some earlier Radar records were not returned in this scan; their last known evidence is stale, not recovered.")
         state.update(availability="available", last_success_at=iso(now))
     except Exception as exc:
         if previous and previous.get("last_success_at"):
             for key in ("last_success_at", "observations", "details", "warnings"):
                 state[key] = copy.deepcopy(previous.get(key, [] if key in {"observations", "warnings"} else {}))
             state["availability"] = "stale"
-        state["error"] = error_text(exc)
+        if source["adapter"] == "radar":
+            state["error"] = str(exc) if isinstance(exc, radar.RadarError) else "Radar response could not be validated; no new connectivity assessment is available"
+            if isinstance(exc, radar.RadarError) and exc.retry_not_before:
+                state["retry_not_before"] = exc.retry_not_before
+        else:
+            state["error"] = error_text(exc)
     return state
 
 
@@ -186,7 +203,7 @@ def validate_sources(sources):
     if len(sources) > 5 or len({s["id"] for s in sources}) != len(sources):
         raise ValueError("Connectivity source IDs must be unique; maximum five sources")
     for source in sources:
-        if source["adapter"] not in {"atlas", "ioda"} or any(not safe_url(source[key]) for key in ("endpoint", "url", "docs")):
+        if source["adapter"] not in {"atlas", "ioda", "radar"} or any(not safe_url(source[key]) for key in ("endpoint", "url", "docs")):
             raise ValueError("Invalid connectivity source")
         if source["adapter"] == "atlas":
             ids = source["probe_ids"]
@@ -196,6 +213,9 @@ def validate_sources(sources):
                 raise ValueError("Unsafe Atlas evidence bounds")
             if len({m["id"] for m in source["measurements"]}) != len(source["measurements"]) or len({m["target_ip"] for m in source["measurements"]}) != len(source["measurements"]):
                 raise ValueError("Atlas targets must be distinct")
+        elif source["adapter"] == "radar":
+            if source["endpoint"] != radar.ENDPOINT or source["window_days"] != 30 or not 1 <= source["max_pages"] <= 3 or not 1 <= source["page_size"] <= 100:
+                raise ValueError("Unsafe Radar destination or query bounds")
         elif not 1 <= source["window_hours"] <= 24 or not 1 <= source["max_pages"] <= 3 or not 1 <= source["page_size"] <= 100:
             raise ValueError("Unsafe IODA query bounds")
 
@@ -204,8 +224,8 @@ def history_sample(states, now):
     return {"at": iso(now), "sources": [{
         "id": state["id"], "availability": state["availability"],
         "observations": len(state["observations"]),
-        "attention": sum(row["signal"] in {"repeated_no_reply", "detected"} for row in state["observations"]) if state["availability"] == "available" else None,
-        "missing": sum(row["signal"] in {"missing", "stale"} for row in state["observations"]) if state["availability"] == "available" else None,
+        "attention": sum(row["signal"] in {"repeated_no_reply", "detected", "radar_outage"} and not row.get("stale") for row in state["observations"]) if state["availability"] == "available" else None,
+        "missing": sum(row["signal"] in {"missing", "stale"} or row.get("stale",False) for row in state["observations"]) if state["availability"] == "available" else None,
     } for state in states]}
 
 

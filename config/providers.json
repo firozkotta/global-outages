@@ -45,13 +45,19 @@
       "scope":"Country-level automated connectivity detections overlapping the last 24 hours, up to 100 events. Detector scores are not provider severity or affected-user percentages. Empty results do not establish internet availability.",
       "docs":"https://api.ioda.inetintel.cc.gatech.edu/v2/","attribution":"IODA, Georgia Institute of Technology · experimental research observations",
       "window_hours":24,"page_size":50,"max_pages":2
+    },
+    {
+      "id":"cloudflare-radar","name":"Cloudflare Radar","adapter":"radar","endpoint":"https://api.cloudflare.com/client/v4/radar/annotations/outages","url":"https://radar.cloudflare.com/outage-center",
+      "scope":"Cloudflare-reported internet outages and annotations from a 30-day query, up to 300 records. Locations, networks and causes are source-reported. A missing end time means no end was supplied, not independent proof of current impact. Separate from provider-confirmed incidents.",
+      "docs":"https://developers.cloudflare.com/radar/investigate/outages/","attribution":"Cloudflare Radar · CC BY-NC 4.0 · normalized for this dashboard",
+      "window_days":30,"page_size":100,"max_pages":3
     }
   ],
   "external_sources": [
     {"name":"Downdetector","url":"https://downdetector.com/","docs":"https://downdetectorapi.com/","status":"not_integrated","reason":"Enterprise API requires a commercial agreement and API credentials. Public pages are not scraped."},
     {"name":"ThousandEyes Internet Outages Map","url":"https://www.thousandeyes.com/outages/","docs":"https://developer.cisco.com/docs/thousandeyes/getting-started/","status":"not_integrated","reason":"Public map available. Internet Insights API requires authenticated access and appropriate account entitlements."},
-    {"name":"Cloudflare Radar","url":"https://radar.cloudflare.com/outage-center","docs":"https://developers.cloudflare.com/radar/get-started/first-request/","status":"not_integrated","reason":"Free API access is available with a Cloudflare account and Radar Read token. No credentials have been configured."},
-    {"name":"StatusGator","url":"https://statusgator.com/","docs":"https://statusgator.com/api/v3/docs","status":"not_integrated","reason":"API requires an organization account and administrator-issued bearer token. No account or subscription is configured."},
+    {"name":"Cloudflare Radar","url":"https://radar.cloudflare.com/outage-center","docs":"https://developers.cloudflare.com/radar/get-started/first-request/","status":"integrated","source_id":"cloudflare-radar","reason":"Collected through the official API. Inspect outage annotations, geography, networks and collection health in Internet connectivity evidence."},
+    {"name":"StatusGator","url":"https://statusgator.com/","docs":"https://statusgator.com/api/v3/docs","status":"not_integrated","reason":"Organization account and administrator-issued API token required. Free access is limited to 3 monitors; no account or token is configured."},
     {"name":"IsDown","url":"https://isdown.app/","docs":"https://dev.isdown.app/quick-start","status":"not_integrated","reason":"API requires an API key and Enterprise plan according to the published quick-start documentation."}
   ]
 }

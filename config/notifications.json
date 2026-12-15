@@ -7,6 +7,8 @@
   "dashboard_url": "https://firozkotta.github.io/global-outages/",
   "incident_severities": ["critical", "major", "unknown"],
   "provider_ids": [],
+  "radar_outage_alerts": true,
+  "radar_outage_types": ["NATIONWIDE", "REGIONAL", "NETWORK", "PLATFORM"],
   "source_failure_scans": 2,
   "source_failure_minutes": 45,
   "snapshot_overdue_minutes": 45,
