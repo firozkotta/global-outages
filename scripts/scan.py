@@ -159,11 +159,12 @@ def statuspage_incident(p, raw):
     if not isinstance(components, list) or any(not isinstance(c, dict) for c in components):
         raise SchemaError("Invalid incident components")
     raw_impact = raw.get("impact")
+    advisory = not maintenance and p.get("no_impact_is_advisory", False) and raw_impact == "none"
     severity = raw_impact if raw_impact in SEVERITIES else "unknown"
     return incident(p, raw.get("id"), raw.get("name"),
                     status=status, active=status not in CLOSED,
-                    kind="maintenance" if maintenance else "incident",
-                    severity="info" if maintenance else severity,
+                    kind="maintenance" if maintenance else "advisory" if advisory else "incident",
+                    severity="info" if maintenance or advisory else severity,
                     started_at=stamp(raw.get("scheduled_for") or raw.get("started_at") or raw.get("created_at")),
                     start_basis="scheduled" if maintenance else ("source_start" if raw.get("started_at") else "reported"),
                     updated_at=stamp(raw.get("updated_at") or latest.get("created_at")),
@@ -224,6 +225,8 @@ def collect_statuspage(p, settings, fetch):
     health = "incident" if any(i["kind"] == "incident" for i in active) or component_health else "operational"
     if health == "operational" and (any(i["kind"] == "maintenance" for i in active) or any(c["status"] == "under_maintenance" for c in components)):
         health = "maintenance"
+    if health == "operational" and any(i["kind"] == "advisory" for i in active):
+        health = "advisory"
     if not p.get("component_pattern") and obj["status"]["indicator"] not in {"none", "maintenance"}:
         health = "incident"
     return filtered, health, [{"name": clean(c["name"], 200), "status": c["status"]} for c in components], warnings
@@ -411,6 +414,12 @@ def collect_provider(p, settings, previous, now, fetch=None):
             result = collect_slack(p, settings, fetch)
         elif p["adapter"] == "google":
             result = collect_google(p, fetch(p["endpoint"]))
+        elif p["adapter"] == "salesforce":
+            try:
+                from .salesforce import collect
+            except ImportError:
+                from salesforce import collect
+            result = collect(p, settings, fetch, now)
         else:
             result = collect_rss(p, fetch(p["endpoint"]))
         state["incidents"], state["health"], state["components"], state["warnings"] = result
@@ -520,7 +529,7 @@ def validate_config(settings):
     for p in providers:
         if not safe_url(p["endpoint"]) or not safe_url(p["url"]):
             raise ValueError("Provider endpoints and links must use HTTPS")
-        if p["adapter"] not in {"statuspage", "google", "slack", "rss", "aws_rss", "azure_rss", "microsoft_rss", "datadog_rss", "fastly_rss"}:
+        if p["adapter"] not in {"statuspage", "google", "slack", "salesforce", "rss", "aws_rss", "azure_rss", "microsoft_rss", "datadog_rss", "fastly_rss"}:
             raise ValueError("Unknown provider adapter")
 
 

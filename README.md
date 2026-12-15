@@ -60,9 +60,11 @@ guarantee. Confirmed means published by the provider, not independently measured
 
 Configuration: [`config/providers.json`](config/providers.json). Endpoints were
 checked with real HTTP requests and their schemas parsed on **2026-12-14**.
-All 21 providers are configured; 20 returned usable data locally. Okta's documented
-RSS host failed DNS resolution locally and remains explicitly unavailable until a
-scan succeeds. The deployed snapshot reports the latest result from its runner.
+All 25 providers are configured. Akamai, Twilio, Salesforce and MongoDB Cloud were
+added using their official public APIs, without credentials or paid access.
+Okta's documented RSS host failed DNS resolution locally and remains explicitly
+unavailable until a scan succeeds. The deployed snapshot reports the latest result
+from its runner; the committed bootstrap snapshot can predate registry additions.
 
 | Provider | Public endpoint | Coverage |
 |---|---|---|
@@ -87,12 +89,37 @@ scan succeeds. The deployed snapshot reports the latest result from its runner.
 | Anthropic · Claude | [summary.json](https://status.claude.com/api/v2/summary.json) | Public Claude services; [API documentation](https://status.claude.com/api) |
 | Stripe | [summary.json](https://www.stripestatus.com/api/v2/summary.json) | Public payments services and scheduled maintenance; [API documentation](https://www.stripestatus.com/api) |
 | DigitalOcean | [summary.json](https://status.digitalocean.com/api/v2/summary.json) | Cloud services and regional components; [API documentation](https://status.digitalocean.com/api) |
+| Akamai | [summary.json](https://www.akamaistatus.com/api/v2/summary.json) | Public CDN, edge and security incidents; customer-only details and the separate Akamai Cloud / Linode feed are excluded; [API documentation](https://www.akamaistatus.com/api) |
+| Twilio | [summary.json](https://status.twilio.com/api/v2/summary.json) | Communications, authentication and reported carrier connectivity; separate SendGrid and Segment feeds are excluded; [API documentation](https://status.twilio.com/api) |
+| Salesforce | [active incidents](https://api.status.salesforce.com/v1/incidents/active), [active maintenance](https://api.status.salesforce.com/v1/maintenances/preview?isActive=true) | Public Trust incidents, service/instance keys and active maintenance previews; [API documentation](https://api.status.salesforce.com/v1/docs/) |
+| MongoDB Cloud | [summary.json](https://status.mongodb.com/api/v2/summary.json) | Public Atlas and Cloud services, not self-hosted installations or individual customer clusters; [API documentation](https://status.mongodb.com/api) |
 
 Statuspage-compatible adapters also fetch `/api/v2/incidents.json?page=N`, with a
 configurable maximum of four pages. Duplicates are merged by provider incident ID
 and latest update. Repeated/unsupported pagination and history failures appear as
 provider warnings. Current state remains available if optional history fails; when
 summary omits incidents, the incident endpoint is mandatory.
+
+Salesforce uses a dedicated Trust API adapter. It reads active incidents and
+active maintenance previews, then backfills `/v1/incidents` with an explicit
+30-day `startTime`, 100 records per page and the same configured page limit.
+Current-feed failures retain last successful data as stale; optional history
+failures or truncated/repeated pagination produce visible warnings. Historical
+Active entries absent from the current feed cannot resurrect an outage.
+Severity comes from open impact records (all impacts for a resolved incident),
+with missing/unrecognized severity left unknown. Instance IDs remain service
+labels, not inferred geography. Maintenance uses the source lifecycle; planned
+end times never establish recovery. The full future maintenance calendar and
+tenant-specific health are outside this integration's scope. Empty public feeds
+mean “No incidents reported,” not “Operational.”
+
+All four additions use the existing notification rules automatically: confirmed
+critical, major and unrated incidents qualify; minor incidents and scheduled
+maintenance do not trigger outage alerts. Akamai explicitly marks some security
+notices with `impact: none`; its registry setting classifies those as informational
+advisories, excluding them from outage counts and alerts. Missing severity remains
+unrated. Public-feed coverage does not guarantee
+visibility into every customer-specific failure.
 
 Datadog's former Statuspage JSON endpoint returned HTTP 403; the implementation
 uses its current [documented public RSS](https://docs.datadoghq.com/incident_response/status_pages/subscriptions/).

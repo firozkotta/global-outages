@@ -115,6 +115,14 @@ class SourceFailureTests(unittest.TestCase):
 
 
 class NormalizationTests(unittest.TestCase):
+    def test_akamai_explicit_no_impact_is_advisory_but_missing_impact_is_unrated(self):
+        provider = next(p for p in SETTINGS["providers"] if p["id"] == "akamai")
+        for impact, kind, severity in (("none", "advisory", "info"), (None, "incident", "unknown"), ("major", "incident", "major")):
+            state = scan.collect_provider(provider, SETTINGS, None, NOW, fetcher(summary([raw_incident(impact=impact)], status={"indicator":"none"})))
+            row = state["incidents"][0]
+            self.assertEqual((row["kind"], row["severity"]), (kind, severity))
+            self.assertEqual(state["health"], "advisory" if kind == "advisory" else "incident")
+
     def test_duplicates_merge_latest_update_and_earliest_start(self):
         first = scan.statuspage_incident(PROVIDER, raw_incident())
         latest = scan.statuspage_incident(PROVIDER, raw_incident(status="resolved", updated_at="2026-12-14T16:00:00Z", created_at="2026-12-14T13:00:00Z"))
@@ -300,8 +308,8 @@ class HistoryTests(unittest.TestCase):
 
     def test_registry_has_every_requested_provider(self):
         scan.validate_config(SETTINGS)
-        self.assertEqual(len(SETTINGS["providers"]),21)
-        self.assertTrue({'google-workspace','claude','stripe','digitalocean'} <= {p['id'] for p in SETTINGS['providers']})
+        self.assertEqual(len(SETTINGS["providers"]),25)
+        self.assertTrue({'google-workspace','claude','stripe','digitalocean','akamai','twilio','salesforce','mongodb'} <= {p['id'] for p in SETTINGS['providers']})
         self.assertEqual(len(SETTINGS["external_sources"]),5)
 
 
