@@ -1,7 +1,8 @@
 Global Outages notifications
 
-The first supported destination is the repository's **Global outage alerts**
-GitHub issue, assigned to `firozkotta`. The notification workflow posts grouped
+The first supported destination is the repository's
+[**Global outage alerts** GitHub issue](https://github.com/firozkotta/global-outages/issues/1),
+assigned to `firozkotta`. The notification workflow posts grouped
 updates and mentions that recipient. Email and mobile delivery depend on the
 recipient's GitHub notification settings; API acceptance does not prove human
 receipt. Slack, Teams, Telegram, SMTP and SMS are not implemented in this release.
@@ -130,6 +131,31 @@ Notification tests cover lifecycle transitions, source freshness, withdrawal,
 component-only outages, routing, reminder limits, retention, corrupt state,
 checkpoint failures, stable retry batches, timeouts after server acceptance,
 receipt spoofing, rate limits, credential redaction and content escaping.
+
+**Deployment verification — 2026-12-15 UTC**
+
+- Implementation commit: `0b74e63`.
+- [Application checks](https://github.com/firozkotta/global-outages/actions/runs/49434237715):
+  99 Python tests and 42 desktop/mobile browser tests passed.
+- [Pages deployment](https://github.com/firozkotta/global-outages/actions/runs/49434237718)
+  succeeded. Dashboard and public JSON returned HTTP 200. Published scan:
+  `2026-12-15T01:01:10Z`, with 20 of 21 provider feeds available.
+- [Manual delivery test](https://github.com/firozkotta/global-outages/actions/runs/49434286527)
+  posted an explicitly labeled test and detected the overdue snapshot. The issue
+  was assigned to `firozkotta`; GitHub's notification API confirmed a mention
+  notification for that account. External email/mobile receipt was not verified.
+- [Automatic post-deployment evaluation](https://github.com/firozkotta/global-outages/actions/runs/49434500344)
+  delivered scan recovery, source-availability warnings, and current provider-reported
+  Critical/Major incidents. Source failures were not represented as service outages.
+- [Normal repeat check](https://github.com/firozkotta/global-outages/actions/runs/49434640364)
+  evaluated the same snapshot successfully without adding a comment or delivery
+  receipt. Both verified deliveries remained unchanged; the queue was empty.
+
+Recurring schedule execution was not established during this verification. A gap
+from `2026-12-14T19:38:06Z` to `2026-12-15T01:01:10Z` was observed between published
+scans, despite the active scheduled workflow configuration. Its cause was not
+established. Manual execution and the completion trigger are verified; do not
+interpret that evidence as a guaranteed 15-minute unattended alerting service.
 
 Relevant platform documentation:
 [GitHub notification configuration](https://docs.github.com/en/account-and-profile/managing-subscriptions-and-notifications-on-github/setting-up-notifications/configuring-notifications),
