@@ -3,10 +3,16 @@
 **Live dashboard: https://firozkotta.github.io/global-outages/**
 
 A static, dark-mode command center for official cloud, SaaS, network and enterprise
-service status. Python 3.12 scans every 15 minutes using GitHub Actions. The browser
+service status. Python 3.12 is scheduled every 15 minutes using GitHub Actions. The browser
 checks the latest published JSON every 60 seconds. No server, paid API or Python
 package installation is required. The optional Cloudflare Radar integration uses
 a free read-only API token stored in GitHub Actions secrets; other feeds are public.
+
+Production scans run in GitHub's cloud, independently of your laptop. GitHub cron
+is best effort: a 17-hour scheduling gap was observed on December 15–16, 2026.
+An optional Cloudflare watchdog can recover overdue scans independently of that
+scheduler. **It requires one-time activation**; see
+[unattended scheduling, recovery and verification](docs/scheduling.md).
 
 ## Dashboard
 

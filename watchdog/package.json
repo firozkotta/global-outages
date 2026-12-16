@@ -1,0 +1,11 @@
+{
+  "name": "global-outages-watchdog",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test ../tests/watchdog.test.mjs",
+    "check": "wrangler deploy --dry-run",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {"wrangler": "4.174.0"}
+}

@@ -8,3 +8,6 @@ test-results/
 .env.*
 !.env.example
 .alert-state/
+.wrangler/
+.dev.vars
+.dev.vars.*

@@ -56,6 +56,11 @@ functioning. Both workflows still depend on GitHub. A full GitHub outage, disabl
 Actions or delayed/dropped schedules can prevent the monitor from notifying you.
 This is not an independent always-on heartbeat service.
 
+An optional [Cloudflare watchdog](scheduling.md) can independently request scans
+and overdue-alert checks when GitHub's scheduled triggers stop arriving. It needs
+separate activation and credentials. Alert execution and issue delivery still
+depend on GitHub; the watchdog does not create an independent email/SMS channel.
+
 The alert workflow uses a separate **`outage-alerts`** branch containing
 `notifications.json`. It stores tracked state, pending events, in-flight batch IDs
 and verified delivery receipts. It never modifies `main` or `outage-data`. The

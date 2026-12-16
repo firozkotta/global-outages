@@ -1,0 +1,62 @@
+name: Deploy independent watchdog
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: global-outages-watchdog-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: watchdog/package-lock.json
+      - name: Install pinned deployment tool
+        working-directory: watchdog
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Test recovery behavior
+        run: node --test tests/watchdog.test.mjs
+      - name: Validate Worker bundle
+        working-directory: watchdog
+        run: npm run check
+      - name: Deploy Worker with encrypted dispatch credential
+        working-directory: watchdog
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          GITHUB_DISPATCH_TOKEN: ${{ secrets.WATCHDOG_GITHUB_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re, subprocess, tempfile
+          required = ('CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'GITHUB_DISPATCH_TOKEN')
+          missing = [name for name in required if not os.environ.get(name)]
+          if missing:
+              raise SystemExit('Watchdog is not configured. See docs/scheduling.md. Missing: ' + ', '.join(missing))
+          if not re.fullmatch(r'[a-fA-F0-9]{32}', os.environ['CLOUDFLARE_ACCOUNT_ID']):
+              raise SystemExit('Invalid Cloudflare account ID')
+          # Temporary secret lives outside the checkout and never becomes an artifact.
+          with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as directory:
+              secret_file = pathlib.Path(directory) / 'secrets.json'
+              secret_file.write_text(json.dumps({'GITHUB_DISPATCH_TOKEN': os.environ['GITHUB_DISPATCH_TOKEN']}))
+              secret_file.chmod(0o600)
+              child_env = dict(os.environ)
+              child_env.pop('GITHUB_DISPATCH_TOKEN')
+              subprocess.run(['npm', 'run', 'deploy', '--', '--secrets-file', str(secret_file)], env=child_env, check=True)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              out.write('Watchdog uploaded with a five-minute Cloudflare cron.\n\n')
+              out.write('Activation still needs verification: inspect two scheduled Worker invocations, then an overdue recovery and its published heartbeat. See docs/scheduling.md.\n')
+          PY
