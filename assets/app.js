@@ -445,11 +445,91 @@
     });
     $('connectivity-sources').replaceChildren(...(cards.length?cards:[node('p','Independent evidence is awaiting its first scan.','empty-state')]));
   }
-  let securityLimit=20;
+  let securityLimit=20,securityHours=720,securityWindow=null;
+  const securityLevels=['critical','high','medium','low','none','unknown'];
+  const securityLabels={critical:'Critical',high:'High',medium:'Medium',low:'Low',none:'None',unknown:'Unrated'};
+  const securityDates={modified_at:'NVD last modified',published_at:'Published',kev_added_at:'Added to KEV'};
+  function securitySeverity(row) {
+    return row.cvss&&securityLevels.includes(row.cvss.severity)?row.cvss.severity:'unknown';
+  }
+  function securityDateLabel(value,calendar=false) {
+    if(!value||!Number.isFinite(Date.parse(value)))return 'Not provided';
+    const options=calendar?{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}:
+      {year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false,...(state.timezone==='utc'?{timeZone:'UTC'}:{})};
+    return new Intl.DateTimeFormat(undefined,options).format(new Date(value))+(!calendar&&state.timezone==='utc'?' UTC':'');
+  }
+  function securityTimestamp(value,calendar=false) {
+    const element=node('time',securityDateLabel(value,calendar));
+    if(value&&Number.isFinite(Date.parse(value))){element.dateTime=calendar?value.slice(0,10):value;element.title=calendar?'Source calendar date; time not supplied':new Date(value).toISOString();}
+    return element;
+  }
+  function securityContext(source,records) {
+    const field=$('security-date').value,calendar=field==='kev_added_at';
+    const collectedAt=Date.parse(source?.last_success_at),anchor=Number.isFinite(collectedAt)?collectedAt:Date.parse(state.data.generated_at);
+    const day=86400000,end=calendar?Math.floor(anchor/day)*day+day:anchor,start=end-securityHours*3600000;
+    const step=calendar||securityHours>24?day:3600000;
+    const query=$('security-search').value.trim().toLowerCase(),filter=$('security-filter').value,severity=$('security-severity').value;
+    const dateValue=r=>field==='kev_added_at'&&!r.known_exploited?NaN:Date.parse(r[field]);
+    const inWindow=(r,windowStart,windowEnd)=>{const t=dateValue(r);return t>=windowStart&&(t<windowEnd||!calendar&&windowEnd===end&&t===end);};
+    const base=records.filter(r=>(!query||[r.id,r.description,...r.products,...r.applicability].join(' ').toLowerCase().includes(query))
+      &&(filter==='all'||filter==='kev'&&r.known_exploited||filter==='critical'&&r.critical_reported||filter==='unrated'&&!r.cvss));
+    const ranged=base.filter(r=>inWindow(r,start,end));
+    const selected=r=>!securityWindow||dateValue(r)>=securityWindow.start&&(dateValue(r)<securityWindow.end||securityWindow.includeEnd&&dateValue(r)===securityWindow.end);
+    const bySeverity=r=>severity==='all'||securitySeverity(r)===severity;
+    const facets=ranged.filter(selected),plotted=ranged.filter(bySeverity),matching=plotted.filter(selected);
+    const newest=(a,b)=>dateValue(b)-dateValue(a)||a.id.localeCompare(b.id);
+    matching.sort((a,b)=>$('security-sort').value==='oldest'?dateValue(a)-dateValue(b)||a.id.localeCompare(b.id):
+      $('security-sort').value==='newest'?newest(a,b):securityLevels.indexOf(securitySeverity(a))-securityLevels.indexOf(securitySeverity(b))||newest(a,b));
+    const bins=Array.from({length:Math.round((end-start)/step)},(_,i)=>({start:start+i*step,end:start+(i+1)*step,total:0,counts:Object.fromEntries(securityLevels.map(s=>[s,0]))}));
+    plotted.forEach(r=>{const bin=bins[Math.min(bins.length-1,Math.floor((dateValue(r)-start)/step))];bin.total++;bin.counts[securitySeverity(r)]++;});
+    const scoped=base.filter(bySeverity),missing=scoped.filter(r=>!Number.isFinite(dateValue(r))).length;
+    return {field,calendar,anchor,start,end,facets,matching,bins,plotted,missing,outside:scoped.length-missing-plotted.length};
+  }
+  function securityBucketLabel(bin,calendar) {
+    return calendar?securityDateLabel(new Date(bin.start).toISOString(),true):
+      `${securityDateLabel(new Date(bin.start).toISOString())} – ${securityDateLabel(new Date(bin.end).toISOString())}`;
+  }
+  function renderSecurityTimeline(context,old) {
+    const {bins,field,calendar,anchor,start,end,plotted,missing,outside}=context;
+    $('security-timeline-note').textContent=`${securityDates[field]} · ${plotted.length} CVEs in this window · ${outside} outside this window · ${missing} without this date. `+
+      (calendar?'KEV dates have day precision; periods use UTC calendar days through the collection date. ':
+        `Window ends at the last NVD collection: ${securityDateLabel(new Date(anchor).toISOString())}. `)+
+      'These are the latest dates for collected CVEs, not a complete CVE history or a remediation timeline.'+(old?' Collection is stale or unavailable.':'');
+    for(const button of $('security-ranges').querySelectorAll('button')){
+      const active=Number(button.dataset.hours)===securityHours;button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));
+    }
+    const chart=$('security-timeline-chart'),table=$('security-timeline-table'),head=node('thead'),heading=node('tr'),body=node('tbody');
+    chart.style.gridTemplateColumns=`repeat(${bins.length},minmax(0,1fr))`;
+    ['Time bucket',...securityLevels.map(s=>securityLabels[s]),'Total'].forEach(label=>{const th=node('th',label);th.scope='col';heading.append(th);});head.append(heading);
+    const max=Math.max(1,...bins.map(b=>b.total));
+    const bars=bins.map((bin,index)=>{
+      const label=securityBucketLabel(bin,calendar),selected=Boolean(securityWindow&&securityWindow.start===bin.start&&securityWindow.end===bin.end);
+      const button=node('button',null,'security-bucket');button.type='button';button.id=`security-bucket-${index}`;
+      button.dataset.start=String(bin.start);button.dataset.end=String(bin.end);button.dataset.total=String(bin.total);button.setAttribute('aria-pressed',String(selected));
+      button.dataset.includeEnd=String(!calendar&&bin.end===end);
+      const description=`${label}: ${bin.total} CVEs. ${securityLevels.map(s=>`${securityLabels[s]} ${bin.counts[s]}`).join(', ')}. Select to filter.`;
+      button.setAttribute('aria-label',description);button.title=description;
+      securityLevels.filter(s=>bin.counts[s]).forEach(s=>{const segment=node('span');segment.dataset.severity=s;segment.style.height=`${bin.counts[s]/max*100}%`;segment.setAttribute('aria-hidden','true');button.append(segment);});
+      if(!bin.total)button.append(node('span',null,'security-zero'));
+      const row=node('tr'),time=node('th'),select=node('button',label);time.scope='row';select.type='button';select.id=`security-table-bucket-${index}`;
+      select.dataset.start=String(bin.start);select.dataset.end=String(bin.end);select.setAttribute('aria-pressed',String(selected));time.append(select);row.append(time);
+      select.dataset.includeEnd=button.dataset.includeEnd;
+      securityLevels.forEach(s=>row.append(node('td',bin.counts[s])));row.append(node('td',bin.total));body.append(row);
+      return button;
+    });
+    chart.replaceChildren(...bars);
+    table.replaceChildren(node('caption',`${securityDates[field]} · counts by displayed CVSS category`),head,body);
+    $('security-timeline-axis').replaceChildren(securityTimestamp(new Date(start).toISOString(),calendar),securityTimestamp(new Date(calendar?end-86400000:end).toISOString(),calendar));
+    $('security-timeline-legend').replaceChildren(...securityLevels.map(s=>{const item=node('span',securityLabels[s]);item.dataset.severity=s;item.style.color='var(--severity-color)';item.prepend(node('i'));return item;}));
+    $('security-time-selection').hidden=!securityWindow;
+    if(securityWindow)$('security-time-label').textContent=`Selected ${securityDates[field].toLowerCase()}: ${securityBucketLabel(securityWindow,calendar)}`;
+  }
   function securityStale(source) {
     return !source || state.transportFailed || source.availability!=='available' || !Number.isFinite(Date.parse(source.last_success_at)) || Date.now()-Date.parse(source.last_success_at)>source.stale_after_minutes*60000;
   }
   function renderSecurity() {
+    if(!state.data)return;
+    const focused=document.activeElement?.id;
     const source=state.data.security_sources?.find(s=>s.id==='nvd');
     const old=securityStale(source),records=source?.records||[];
     $('security-status').textContent=!source?'Awaiting collection':source.availability==='unavailable'?'Unavailable':old?'Stale collection':'Collection available';
@@ -464,20 +544,27 @@
       if(old)health.append(node('p','Current vulnerability data is unverified. Retained records are last-known information.','error-text'));
     }else health.append(node('p','NVD is awaiting its first collected snapshot. No security assessment is available.','panel-note'));
     $('security-health').replaceChildren(health);
-    $('security-metrics').replaceChildren(...[[records.length,'CVEs in source window'],[records.filter(r=>r.known_exploited).length,'KEV listed · via NVD'],[records.filter(r=>r.critical_reported).length,'Critical assessment'],[records.filter(r=>!r.cvss).length,'No CVSS assessment']].map(([count,label])=>append(node('div'),node('strong',count),node('span',label))));
-    const query=$('security-search').value.trim().toLowerCase(),filter=$('security-filter').value;
-    const matching=records.filter(r=>(!query||[r.id,r.description,...r.products,...r.applicability].join(' ').toLowerCase().includes(query))&&(filter==='all'||filter==='kev'&&r.known_exploited||filter==='critical'&&r.critical_reported||filter==='unrated'&&!r.cvss));
+    $('security-metrics').replaceChildren(...[[records.length,'CVEs in source window'],[records.filter(r=>r.known_exploited).length,'KEV listed · via NVD'],[records.filter(r=>r.critical_reported).length,'Any critical assessment'],[records.filter(r=>!r.cvss).length,'No CVSS assessment']].map(([count,label])=>append(node('div'),node('strong',count),node('span',label))));
+    const context=securityContext(source,records),{matching}=context;
+    for(const button of $('security-severities').querySelectorAll('button')){
+      const level=button.dataset.severity,count=context.facets.filter(r=>securitySeverity(r)===level).length;
+      button.querySelector('strong').textContent=count;button.setAttribute('aria-pressed',String($('security-severity').value===level));
+      button.setAttribute('aria-label',`${securityLabels[level]}: ${count} CVEs. Filter by ${securityLabels[level].toLowerCase()} severity.`);
+    }
+    $('security-severity-note').textContent='Categories use the displayed CVSS assessment; other assessments can differ. Counts follow your search, Show filter and time selection, before the severity filter. Known exploitation is separate. Lower-severity entries are only those returned by the critical / KEV queries; this is not the full NVD catalog.';
+    renderSecurityTimeline(context,old);
     const openIds=new Set([...$('security-records').querySelectorAll('details[open]')].map(n=>n.id));
     const cards=matching.slice(0,securityLimit).map(r=>{
-      const card=node('article',null,`security-record${old?' stale':''}`);card.dataset.cve=r.id;
+      const level=securitySeverity(r),card=node('article',null,`security-record${old?' stale':''}`);card.dataset.cve=r.id;card.dataset.severity=level;
       const badges=node('div',null,'security-badges');
+      const severityBadge=node('span',securityLabels[level],'security-level');severityBadge.dataset.severity=level;badges.append(severityBadge);
       if(r.known_exploited)badges.append(badge('Known exploited · via NVD','major'));
-      if(r.critical_reported)badges.append(badge('Critical assessment','critical'));
+      if(r.critical_reported&&level!=='critical')badges.append(badge('Other critical assessment','critical'));
       badges.append(badge(r.analysis_status));if(old)badges.append(badge('Stale · last known','stale'));
       card.append(badges,append(node('h3'),safeLink(r.id,r.url)),node('p',r.description));
       card.append(node('p',r.cvss?`CVSS ${r.cvss.version}: ${r.cvss.score} / 10 · ${r.cvss.severity} · ${r.cvss.source} (${r.cvss.type||'type unspecified'})`:'CVSS not supplied; severity unknown.','cvss-score'));
-      card.append(append(node('div',null,'security-dates'),append(node('span','Published: '),timestamp(r.published_at)),append(node('span','NVD modified: '),timestamp(r.modified_at))));
-      if(r.known_exploited){card.append(append(node('p','KEV added: '),timestamp(r.kev_added_at)));if(r.required_action)card.append(node('p',`Source remediation guidance: ${r.required_action}`));}
+      card.append(append(node('div',null,'security-dates'),append(node('span','Published: '),securityTimestamp(r.published_at)),append(node('span','NVD modified: '),securityTimestamp(r.modified_at))));
+      if(r.known_exploited){card.append(append(node('p','KEV added (date only): '),securityTimestamp(r.kev_added_at,true)));if(r.required_action)card.append(node('p',`Source remediation guidance: ${r.required_action}`));}
       if(r.products.length)card.append(node('p',`Products reported: ${r.products.slice(0,4).join('; ')}${r.products.length>4?' …':''}`));
       const details=node('details');details.id=`security-details-${r.id}`;details.open=openIds.has(details.id);details.append(node('summary','Assessments, applicability and references'));
       const assessmentList=node('ul');r.assessments.forEach(a=>assessmentList.append(node('li',`CVSS ${a.version}: ${a.score} (${a.severity}) · ${a.source} · ${a.type} · ${a.vector}`)));details.append(assessmentList);
@@ -489,10 +576,16 @@
       card.append(details);return card;
     });
     $('security-records').replaceChildren(...(cards.length?cards:[node('p',source?.availability==='available'&&!old?'No matching CVEs in this collected scope. This does not establish absence of vulnerabilities.':'No matching records available. Current security coverage is unknown.','empty-state')]));
-    $('security-results').textContent=`${matching.length} matching CVEs · ${old?'last-known / unverified collection':'NVD-filtered collection'} · excluded from outage counts`;
+    $('security-results').textContent=`${matching.length} matching CVEs · ${securityDates[context.field]} · ${securityHours===24?'24 hours':securityHours===168?'7 days':'30 days'}${securityWindow?' · selected time bucket':''} · ${old?'last-known / unverified collection':'NVD-filtered collection'} · excluded from outage counts`;
     $('security-more').hidden=matching.length<=securityLimit;
+    if(focused&&document.activeElement===document.body)$(focused)?.focus({preventScroll:true});
   }
-  ['security-search','security-filter'].forEach(id=>$(id).addEventListener(id==='security-search'?'input':'change',()=>{securityLimit=20;renderSecurity();}));
+  ['security-search','security-filter','security-severity','security-date','security-sort'].forEach(id=>$(id).addEventListener(id==='security-search'?'input':'change',()=>{securityLimit=20;if(id==='security-date')securityWindow=null;renderSecurity();}));
+  $('security-severities').addEventListener('click',event=>{const button=event.target.closest('button[data-severity]');if(button){$('security-severity').value=$('security-severity').value===button.dataset.severity?'all':button.dataset.severity;securityLimit=20;renderSecurity();}});
+  $('security-ranges').addEventListener('click',event=>{const button=event.target.closest('button[data-hours]');if(button){securityHours=Number(button.dataset.hours);securityWindow=null;securityLimit=20;renderSecurity();}});
+  ['security-timeline-chart','security-timeline-table'].forEach(id=>$(id).addEventListener('click',event=>{const button=event.target.closest('button[data-start]');if(button){const start=Number(button.dataset.start),end=Number(button.dataset.end);securityWindow=securityWindow?.start===start&&securityWindow?.end===end?null:{start,end,includeEnd:button.dataset.includeEnd==='true'};securityLimit=20;renderSecurity();}}));
+  $('security-time-clear').addEventListener('click',()=>{securityWindow=null;securityLimit=20;renderSecurity();$('security-date').focus({preventScroll:true});});
+  $('security-reset').addEventListener('click',()=>{$('security-search').value='';$('security-filter').value='all';$('security-severity').value='all';$('security-date').value='modified_at';$('security-sort').value='severity';securityHours=720;securityWindow=null;securityLimit=20;renderSecurity();});
   $('security-more').addEventListener('click',()=>{securityLimit+=20;renderSecurity();});
   function freshnessKey() {
     return state.data.providers.map(providerState).concat((state.data.connectivity_sources||[]).flatMap(s=>[stale(s),...s.observations.flatMap(r=>[evidenceSignal(s,r),...(r.targets||[]).map(t=>evidenceSignal(s,t))])]),(state.data.security_sources||[]).map(securityStale)).join('|');
@@ -518,7 +611,7 @@
         &&typeof r.known_exploited==='boolean'&&typeof r.critical_reported==='boolean'
         &&['products','applicability','references'].every(k=>Array.isArray(r[k])&&r[k].every(v=>typeof v==='string'))
         &&Array.isArray(r.assessments)&&r.assessments.every(validScore)&&(r.cvss===null||validScore(r.cvss))
-        &&['published_at','modified_at'].every(k=>Number.isFinite(Date.parse(r[k])))&&(!r.known_exploited||Number.isFinite(Date.parse(r.kev_added_at)));
+        &&['published_at','modified_at'].every(k=>typeof r[k]==='string'&&Number.isFinite(Date.parse(r[k])))&&(!r.known_exploited||typeof r.kev_added_at==='string'&&Number.isFinite(Date.parse(r.kev_added_at)));
       if(!Array.isArray(data.security_sources)||data.security_sources.some(s=>!s||s.id!=='nvd'||!['available','stale','unavailable'].includes(s.availability)
         ||!Number.isFinite(s.stale_after_minutes)||s.stale_after_minutes<180||s.stale_after_minutes>2880||!Array.isArray(s.warnings)
         ||!Array.isArray(s.records)||!s.records.every(validRow)||new Set(s.records.map(r=>r.id)).size!==s.records.length))throw new Error('Security schema is invalid');

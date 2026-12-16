@@ -157,6 +157,30 @@ scores stay unknown. Filtering/enrichment can omit newly published or otherwise
 unmatched CVEs. These are global records, with **no asset inventory, installed
 version or tenant matching**, and never affect outage summaries or health status.
 
+Clickable **Critical, High, Medium, Low, None and Unrated** cards filter by the
+displayed assessment's source-supplied severity. A CVE belongs to one category;
+an alternative critical assessment remains visible as a separate badge and under
+**Show → Any critical assessment**. Missing or unrecognized severity labels stay
+Unrated. Known exploitation does not automatically change a CVSS category.
+Lower-severity categories only cover records returned by the critical/KEV queries;
+these counts are not a census of all NVD vulnerabilities.
+
+The security timeline offers **24 hours, 7 days and 30 days**, based on **NVD last
+modified**, **Published** or **Added to KEV**. Select a chart bar or its accessible
+table row to inspect that time bucket; select it again or clear the selection to
+return. Search, KEV and severity filters combine, and records can sort by severity,
+newest date or oldest date. Severity-card counts follow search/Show/time selections
+before applying the severity filter. A dedicated reset affects only security.
+
+Timestamp windows end at the last successful **NVD** collection, so ordinary outage
+scans do not move their boundaries. Publication dates older than the selected
+period and missing KEV dates are explicitly counted outside the plotted results.
+KEV dates have day precision: its periods use 1/7/30 UTC calendar days, and those
+source dates never shift to the previous day in a western timezone. Other CVE
+timestamps include the year and honor the local/UTC switch. This is a timeline of
+the latest reported dates for retained records, not a complete modification audit
+trail, a remediation tracker or proof of exposure. Stale collections remain marked.
+
 Collection must complete all three queries. Invalid/incomplete pages, exhausted
 page limits, authorization errors and failed requests retain last-success data as
 stale. A failed source never becomes an empty successful feed. Rejected records

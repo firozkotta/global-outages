@@ -68,7 +68,32 @@
         <div class="panel security-panel">
           <div id="security-health" role="status"></div>
           <div id="security-metrics" class="evidence-metrics"></div>
-          <div class="radar-controls"><label for="security-search">Find CVEs and products<input id="security-search" type="search" placeholder="CVE ID, vendor, product or description…"></label><label for="security-filter">Show<select id="security-filter"><option value="all">All collected CVEs</option><option value="kev">Known exploited · via NVD</option><option value="critical">Critical assessment reported</option><option value="unrated">No CVSS assessment</option></select></label></div>
+          <div class="security-severities" id="security-severities" role="group" aria-label="Filter CVEs by severity">
+            <button type="button" id="security-severity-critical" data-severity="critical" aria-pressed="false"><span>Critical</span><strong>0</strong></button>
+            <button type="button" id="security-severity-high" data-severity="high" aria-pressed="false"><span>High</span><strong>0</strong></button>
+            <button type="button" id="security-severity-medium" data-severity="medium" aria-pressed="false"><span>Medium</span><strong>0</strong></button>
+            <button type="button" id="security-severity-low" data-severity="low" aria-pressed="false"><span>Low</span><strong>0</strong></button>
+            <button type="button" id="security-severity-none" data-severity="none" aria-pressed="false"><span>None</span><strong>0</strong></button>
+            <button type="button" id="security-severity-unknown" data-severity="unknown" aria-pressed="false"><span>Unrated</span><strong>0</strong></button>
+          </div>
+          <p id="security-severity-note" class="panel-note">Categories use the displayed CVSS assessment. Known exploitation is a separate signal. Counts describe this collected subset, not the full NVD catalog.</p>
+          <div class="radar-controls security-controls">
+            <label for="security-search">Find CVEs and products<input id="security-search" type="search" placeholder="CVE ID, vendor, product or description…"></label>
+            <label for="security-filter">Show<select id="security-filter"><option value="all">All collected CVEs</option><option value="kev">Known exploited · via NVD</option><option value="critical">Any critical assessment</option><option value="unrated">No CVSS assessment</option></select></label>
+            <label for="security-severity">Severity category<select id="security-severity"><option value="all">All severities</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option><option value="none">None</option><option value="unknown">Unrated</option></select></label>
+            <label for="security-date">Timeline date<select id="security-date"><option value="modified_at">NVD last modified</option><option value="published_at">Published</option><option value="kev_added_at">Added to KEV</option></select></label>
+            <label for="security-sort">Sort CVEs<select id="security-sort"><option value="severity">Highest severity</option><option value="newest">Newest selected date</option><option value="oldest">Oldest selected date</option></select></label>
+            <button type="button" id="security-reset" class="text-button">Reset security filters</button>
+          </div>
+          <div class="security-timeline">
+            <div class="security-timeline-heading"><h3>CVE timeline</h3><div id="security-ranges" class="segmented" role="group" aria-label="Security timeline period"><button type="button" data-hours="24" aria-pressed="false">24 hours</button><button type="button" data-hours="168" aria-pressed="false">7 days</button><button type="button" data-hours="720" class="active" aria-pressed="true">30 days</button></div></div>
+            <p id="security-timeline-note" class="panel-note"></p>
+            <div id="security-timeline-chart" class="security-timeline-chart" role="group" aria-label="CVE counts by time and severity"></div>
+            <div id="security-timeline-axis" class="security-timeline-axis"></div>
+            <div id="security-timeline-legend" class="chart-legend"></div>
+            <details class="chart-table-details"><summary>Timeline data table and time filters</summary><div class="security-table-scroll" tabindex="0" role="region" aria-label="Security timeline data"><table id="security-timeline-table"></table></div></details>
+            <div id="security-time-selection" class="security-time-selection" hidden><span id="security-time-label"></span><button type="button" id="security-time-clear" class="text-button">Clear time selection</button></div>
+          </div>
           <p id="security-results" class="muted" aria-live="polite"></p>
           <div id="security-records" class="security-records"></div>
           <button id="security-more" class="button show-more" hidden>Show more CVEs</button>
